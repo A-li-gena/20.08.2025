@@ -484,7 +484,13 @@ async def main():
             
             while not shutdown_event.is_set() and retry_count < max_retries:
                 try:
-                    await dp.start_polling(bot, allowed_updates=['message', 'callback_query'])
+                    # Запускаем polling с отключенными встроенными retry для полного контроля
+                    await dp.start_polling(
+                        bot, 
+                        allowed_updates=['message', 'callback_query'],
+                        handle_signals=False,  # Отключаем встроенную обработку сигналов
+                        fast=False  # Отключаем fast mode для лучшего контроля ошибок
+                    )
                     break  # Если поллинг завершился без ошибок
                 except Exception as e:
                     retry_count += 1

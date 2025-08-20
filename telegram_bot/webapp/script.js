@@ -286,7 +286,10 @@ function hideAllSections() {
 
 function showMainMenu() {
     hideAllSections();
-    document.getElementById('main-menu').classList.remove('hidden');
+    const mainMenu = document.getElementById('main-menu');
+    if (mainMenu) {
+        mainMenu.classList.remove('hidden');
+    }
     loadProfile();
 }
 

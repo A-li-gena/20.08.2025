@@ -477,60 +477,54 @@ async def main():
         # Запускаем поллинг с обработкой ошибок
         logger.info("🔄 Запуск polling...")
         
-        async def polling_with_error_handling():
-            """Поллинг с обработкой ошибок и автоперезапуском"""
-            retry_count = 0
-            max_retries = 10
-            
-            while not shutdown_event.is_set() and retry_count < max_retries:
-                try:
-                    # Запускаем polling с отключенными встроенными retry для полного контроля
-                    await dp.start_polling(
-                        bot, 
-                        allowed_updates=['message', 'callback_query'],
-                        handle_signals=False,  # Отключаем встроенную обработку сигналов
-                        fast=False  # Отключаем fast mode для лучшего контроля ошибок
-                    )
-                    break  # Если поллинг завершился без ошибок
-                except Exception as e:
-                    retry_count += 1
-                    logger.error(f"❌ Ошибка polling (попытка {retry_count}/{max_retries}): {e}")
+        # Альтернативная стратегия: используем низкоуровневый подход
+        success = False
+        for attempt in range(5):
+            try:
+                logger.info(f"🔄 Попытка запуска #{attempt + 1}")
+                
+                # Еще раз очищаем API перед каждой попыткой
+                if attempt > 0:
+                    logger.info("🧹 Дополнительная очистка API...")
+                    await bot.delete_webhook(drop_pending_updates=True)
                     
-                    if "Conflict: terminated by other getUpdates request" in str(e):
-                        logger.warning("⚠️ Обнаружен конфликт с другим экземпляром бота")
-                        logger.info("🧹 Попытка принудительной очистки API...")
-                        
+                    # Делаем несколько пустых getUpdates для полной очистки
+                    for clean_attempt in range(3):
                         try:
-                            # Принудительно удаляем webhook и сбрасываем обновления
-                            await bot.delete_webhook(drop_pending_updates=True)
-                            await asyncio.sleep(3)  # Увеличиваем задержку
-                            
-                            # Делаем пустой getUpdates запрос для очистки
-                            await bot.get_updates(limit=1, timeout=1)
-                            await asyncio.sleep(2)
-                            
-                            logger.info("✅ API очищен, повторная попытка...")
-                        except Exception as clean_error:
-                            logger.warning(f"⚠️ Ошибка при очистке API: {clean_error}")
-                            
-                        # Увеличиваем задержку для конфликтов
-                        wait_time = 5 + (retry_count * 2)  # 5, 7, 9, 11 секунд...
-                        logger.info(f"⏳ Ожидание {wait_time} секунд перед повторной попыткой...")
-                        await asyncio.sleep(wait_time)
-                        
-                    elif retry_count < max_retries:
-                        wait_time = min(2 ** retry_count, 30)  # Экспоненциальная задержка, максимум 30 секунд
-                        logger.info(f"⏳ Ожидание {wait_time} секунд перед повторной попыткой...")
-                        await asyncio.sleep(wait_time)
-                    else:
-                        logger.error("❌ Достигнуто максимальное количество попыток перезапуска")
-                        break
-            
-            if retry_count >= max_retries:
-                logger.error("❌ Не удалось запустить бота после нескольких попыток")
+                            await asyncio.wait_for(
+                                bot.get_updates(limit=1, timeout=1), 
+                                timeout=3
+                            )
+                        except:
+                            pass
+                    
+                    await asyncio.sleep(3 + attempt)  # Увеличиваем задержку с каждой попыткой
+                
+                # Пытаемся запустить polling
+                await dp.start_polling(
+                    bot, 
+                    allowed_updates=['message', 'callback_query'],
+                    handle_signals=False,
+                    fast=False
+                )
+                
+                success = True
+                break
+                
+            except Exception as e:
+                logger.error(f"❌ Попытка #{attempt + 1} неудачна: {e}")
+                
+                if "Conflict" in str(e) and attempt < 4:
+                    wait_time = 10 + (attempt * 5)  # 10, 15, 20, 25 секунд
+                    logger.info(f"⏳ Конфликт обнаружен, ожидание {wait_time} секунд...")
+                    await asyncio.sleep(wait_time)
+                    continue
+                elif attempt == 4:
+                    logger.error("❌ Все попытки исчерпаны")
+                    break
         
-        # Запускаем поллинг
-        await polling_with_error_handling()
+        if not success:
+            logger.error("❌ Не удалось запустить polling после всех попыток")
         
     except KeyboardInterrupt:
         logger.info("⌨️ Получен Ctrl+C, завершение работы...")

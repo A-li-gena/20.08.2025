@@ -126,7 +126,7 @@ def get_settings_keyboard():
             [
                 InlineKeyboardButton(
                     text="🌐 Настройки в Web App", 
-                    web_app=WebAppInfo(url="https://your-ngrok-url.ngrok.io?page=settings")
+                    web_app=WebAppInfo(url="http://localhost:8000?page=settings")
                 )
             ],
             [

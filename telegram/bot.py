@@ -10,7 +10,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
 from dotenv import load_dotenv
-from aiogram_calendar import simple_cal_callback, SimpleCalendar
+from aiogram_calendar import SimpleCalendar, SimpleCalendarCallback
 
 from database import Database
 from keyboards import *

@@ -1,6 +1,6 @@
 from aiogram.types import (ReplyKeyboardMarkup, KeyboardButton, 
                           InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo)
-from aiogram_calendar import simple_cal_callback, SimpleCalendar
+from aiogram_calendar import SimpleCalendar
 from datetime import datetime, date
 
 def get_main_keyboard():

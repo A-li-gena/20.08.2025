@@ -49,15 +49,20 @@ def cleanup_old_processes():
     print("🧹 Очистка старых процессов...")
     
     try:
-        # Убиваем старые процессы
-        subprocess.run(['pkill', '-f', 'bot.py'], capture_output=True)
-        subprocess.run(['pkill', '-f', 'bot_manual.py'], capture_output=True)  
-        subprocess.run(['pkill', '-f', 'bot_webhook.py'], capture_output=True)
+        # Убиваем старые процессы более агрессивно
+        subprocess.run(['pkill', '-9', '-f', 'bot.py'], capture_output=True)
+        subprocess.run(['pkill', '-9', '-f', 'bot_manual.py'], capture_output=True)  
+        subprocess.run(['pkill', '-9', '-f', 'bot_webhook.py'], capture_output=True)
+        subprocess.run(['pkill', '-9', '-f', 'python.*bot'], capture_output=True)
         
         # Удаляем lock файлы
         for lock_file in Path('.').glob('*.lock'):
             lock_file.unlink()
             print(f"   Удален {lock_file}")
+        
+        # Дополнительная пауза
+        import time
+        time.sleep(2)
         
         print("✅ Очистка завершена")
         return True

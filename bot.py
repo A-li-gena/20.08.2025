@@ -493,6 +493,77 @@ async def show_moderation(message: Message):
     
     await message.answer(text, reply_markup=keyboard, parse_mode="HTML")
 
+# Обработчики для заказчиков
+@dp.message(F.text == "➕ Создать задание")
+async def create_task_start(message: Message, state: FSMContext):
+    """Начало создания задания (для заказчиков)"""
+    user_id = message.from_user.id
+    user = await db.get_user(user_id)
+    
+    if not user or user[4] not in ['customer', 'admin']:  # role field
+        await message.answer("❌ Эта функция доступна только заказчикам")
+        return
+    
+    await start_task_creation(message, state, db)
+
+@dp.message(F.text == "📢 Рассылка")
+async def broadcast_start(message: Message, state: FSMContext):
+    """Массовая рассылка (только админы)"""
+    await start_broadcast(message, state, ADMIN_IDS)
+
+@dp.message(F.text == "📋 Мои задания")
+async def show_my_tasks_customer(message: Message):
+    """Показать задания заказчика"""
+    user_id = message.from_user.id
+    user = await db.get_user(user_id)
+    
+    if not user or user[4] not in ['customer', 'admin']:
+        await message.answer("❌ Эта функция доступна только заказчикам")
+        return
+    
+    # Получаем задания заказчика
+    async with aiosqlite.connect(db.db_path) as db_conn:
+        cursor = await db_conn.execute("""
+            SELECT * FROM tasks WHERE customer_id = ?
+            ORDER BY created_date DESC
+        """, (user_id,))
+        tasks = await cursor.fetchall()
+    
+    if not tasks:
+        text = """
+📋 <b>Мои задания</b>
+
+📭 У вас пока нет созданных заданий.
+
+Нажмите "➕ Создать задание" чтобы опубликовать новое задание!
+        """
+    else:
+        text = f"📋 <b>Мои задания</b> ({len(tasks)})\n\n"
+        
+        for i, task in enumerate(tasks[:10], 1):  # Показываем последние 10
+            task_id, title, description, customer_price, worker_price, location, metro_station, category, created_date, work_date, work_time, hours_count, workers_needed, roles_needed, status, customer_id, verified_only, is_urgent, admin_notes, moderated_by, moderated_at = task
+            
+            status_emoji = {
+                'pending': '⏳ На модерации',
+                'moderated': '📋 Промодерировано',
+                'active': '✅ Активно',
+                'rejected': '❌ Отклонено',
+                'completed': '🎉 Выполнено'
+            }.get(status, '❓ Неизвестно')
+            
+            date_str = created_date[:10] if created_date else 'Неизвестно'
+            
+            text += f"<b>{i}. {title}</b>\n"
+            text += f"💰 {customer_price:,} ₽ | 📍 {location}\n"
+            text += f"📊 Статус: {status_emoji}\n"
+            text += f"📅 Создано: {date_str}\n\n"
+    
+    await message.answer(
+        text,
+        reply_markup=get_back_keyboard(),
+        parse_mode="HTML"
+    )
+
 @dp.message(F.text.startswith("/moderate_"))
 async def moderate_task_details(message: Message):
     """Показать детали задания для модерации"""

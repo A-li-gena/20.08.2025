@@ -461,6 +461,19 @@ async def main():
             logger.error(f"❌ Ошибка подключения к Telegram API: {e}")
             sys.exit(1)
         
+        # Принудительная очистка состояния API
+        logger.info("🧹 Очистка состояния Telegram API...")
+        try:
+            # Удаляем webhook если он установлен
+            await bot.delete_webhook(drop_pending_updates=True)
+            logger.info("✅ Webhook удален, ожидающие обновления сброшены")
+            
+            # Даем время API на обработку
+            await asyncio.sleep(2)
+            
+        except Exception as e:
+            logger.warning(f"⚠️ Предупреждение при очистке API: {e}")
+        
         # Запускаем поллинг с обработкой ошибок
         logger.info("🔄 Запуск polling...")
         

@@ -21,7 +21,7 @@ def get_main_keyboard():
                 # Добавляем кнопку Web App
                 KeyboardButton(
                     text="🌐 Открыть Web-приложение", 
-                    web_app=WebAppInfo(url="https://your-ngrok-url.ngrok.io")  # Замените на ваш URL
+                    web_app=WebAppInfo(url="http://localhost:8000")
                 )
             ]
         ],
@@ -43,7 +43,7 @@ def get_profile_keyboard():
             [
                 InlineKeyboardButton(
                     text="🌐 Открыть в Web App", 
-                    web_app=WebAppInfo(url="https://your-ngrok-url.ngrok.io")  # Замените на ваш URL
+                    web_app=WebAppInfo(url="http://localhost:8000")
                 )
             ],
             [
@@ -67,7 +67,7 @@ def get_task_keyboard(task_id):
             [
                 InlineKeyboardButton(
                     text="🌐 Открыть в Web App", 
-                    web_app=WebAppInfo(url=f"https://your-ngrok-url.ngrok.io?task={task_id}")
+                    web_app=WebAppInfo(url="http://localhost:8000")
                 )
             ],
             [
@@ -98,7 +98,7 @@ def get_tasks_navigation(page=0, total_pages=1):
     buttons.append([
         InlineKeyboardButton(
             text="🌐 Открыть в Web App", 
-            web_app=WebAppInfo(url="https://your-ngrok-url.ngrok.io")
+            web_app=WebAppInfo(url="http://localhost:8000")
         )
     ])
     
@@ -126,7 +126,7 @@ def get_settings_keyboard():
             [
                 InlineKeyboardButton(
                     text="🌐 Настройки в Web App", 
-                    web_app=WebAppInfo(url="https://your-ngrok-url.ngrok.io?page=settings")
+                    web_app=WebAppInfo(url="http://localhost:8000?page=settings")
                 )
             ],
             [

@@ -15,6 +15,7 @@ from aiogram_calendar import SimpleCalendar, SimpleCalendarCallback
 # Импорты наших модулей
 from database import Database
 from database_extended import DatabaseExtensions
+from database_chat import DatabaseChat
 from keyboards import *
 from keyboards_extended import *
 from bot_moderation import (
@@ -22,6 +23,7 @@ from bot_moderation import (
     handle_set_customer_price, handle_set_worker_price,
     process_customer_price, process_worker_price
 )
+from chat_system import ChatSystem, ChatStates, AdminChatManagement
 
 # Загружаем переменные окружения
 load_dotenv()
@@ -35,6 +37,7 @@ bot = Bot(token=os.getenv('BOT_TOKEN'))
 dp = Dispatcher(storage=MemoryStorage())
 db = Database()
 db_ext = DatabaseExtensions()
+db_chat = DatabaseChat()
 
 # Глобальные переменные для пагинации
 TASKS_PER_PAGE = 3
@@ -60,8 +63,13 @@ class ProfileStates(StatesGroup):
     waiting_for_phone = State()
     waiting_for_name = State()
 
-# Инициализация системы модерации
+class NotesStates(StatesGroup):
+    waiting_for_note = State()
+
+# Инициализация систем
 moderation_system = TaskModerationSystem(bot, db_ext)
+chat_system = ChatSystem(bot, db_chat)
+admin_chat = AdminChatManagement(bot, db_chat)
 
 # Временное хранилище данных пользователей
 user_data = {}
@@ -87,13 +95,13 @@ async def cmd_start(message: Message):
 
 Я помогу тебе найти работу грузчика, переезды и другие задания в Санкт-Петербурге.
 
-<b>🔥 Что я умею:</b>
-🔍 Показывать актуальные задания
-💰 Фильтровать по цене и району  
-📱 Отправлять уведомления о новых заказах
-📊 Вести статистику твоих откликов
-📅 Управлять напоминаниями
-💬 Обеспечивать связь с заказчиками
+<b>🔥 Новые возможности:</b>
+🔍 Поиск заданий с модерацией
+💰 Двойные цены (для заказчика/исполнителя)
+💬 Система чатов для общения
+✅ Статус "проверенный" исполнитель
+🎭 Управление ролями
+📅 Календарь напоминаний
 
 <i>Выберите нужный раздел в меню ниже:</i>
     """
@@ -131,7 +139,7 @@ async def admin_panel(message: Message):
 
 <b>🛠️ Доступные функции:</b>
 • Модерация заданий с двойными ценами
-• Управление пользователями
+• Управление чатами и спорами
 • Массовая рассылка уведомлений
 • Статистика и аналитика
 
@@ -144,7 +152,8 @@ async def admin_panel(message: Message):
         parse_mode="HTML"
     )
 
-# Обработчики модерации
+# ========================= МОДЕРАЦИЯ =========================
+
 @dp.callback_query(F.data == "moderation_queue")
 async def show_moderation_queue(callback_query: CallbackQuery):
     await moderation_system.show_moderation_queue(callback_query)
@@ -177,6 +186,153 @@ async def customer_price_input(message: Message, state: FSMContext):
 async def worker_price_input(message: Message, state: FSMContext):
     await process_worker_price(message, state, db_ext)
 
+# ========================= ЧАТЫ И ОБЩЕНИЕ =========================
+
+@dp.callback_query(F.data.startswith("task_chats_"))
+async def show_task_chats(callback_query: CallbackQuery):
+    await chat_system.show_task_chats(callback_query)
+
+@dp.callback_query(F.data.startswith("open_chat_"))
+async def open_chat(callback_query: CallbackQuery):
+    await chat_system.open_chat(callback_query)
+
+@dp.callback_query(F.data.startswith("write_message_"))
+async def write_message_start(callback_query: CallbackQuery, state: FSMContext):
+    await chat_system.write_message_start(callback_query, state)
+
+@dp.message(ChatStates.writing_message)
+async def process_chat_message(message: Message, state: FSMContext):
+    await chat_system.process_message(message, state)
+
+@dp.callback_query(F.data.startswith("mark_present_"))
+async def mark_worker_present(callback_query: CallbackQuery):
+    await chat_system.mark_worker_present(callback_query)
+
+@dp.callback_query(F.data.startswith("mark_absent_"))
+async def mark_worker_absent(callback_query: CallbackQuery):
+    await chat_system.mark_worker_absent(callback_query)
+
+@dp.callback_query(F.data.startswith("urgent_respond_"))
+async def urgent_task_respond(callback_query: CallbackQuery):
+    """Срочный отклик на задание"""
+    task_id = int(callback_query.data.split("_")[-1])
+    user_id = callback_query.from_user.id
+    
+    # Добавляем отклик
+    await db.add_response(user_id, task_id)
+    
+    await callback_query.answer("⚡ Срочный отклик отправлен! Заказчик сразу получит уведомление.")
+    
+    # Уведомляем заказчика о срочном отклике
+    task = await db.get_task(task_id)
+    if task and task[10]:  # customer_id
+        user = await db.get_user(user_id)
+        worker_name = user[2] if user else f"Пользователь {user_id}"
+        
+        notification = f"""
+⚡ <b>СРОЧНЫЙ ОТКЛИК!</b>
+
+<b>📋 {task[1]}</b>
+<b>👤 Исполнитель:</b> {worker_name}
+
+Исполнитель готов взяться за задание СРОЧНО!
+        """
+        
+        try:
+            await bot.send_message(task[10], notification, parse_mode="HTML")
+        except Exception as e:
+            logger.error(f"Не удалось отправить уведомление о срочном отклике: {e}")
+
+# Админские функции для чатов
+@dp.callback_query(F.data.startswith("admin_all_chats_"))
+async def show_admin_all_chats(callback_query: CallbackQuery):
+    await admin_chat.show_all_task_chats(callback_query)
+
+@dp.callback_query(F.data.startswith("task_notes_"))
+async def show_task_notes(callback_query: CallbackQuery):
+    """Показать заметки по заданию"""
+    task_id = int(callback_query.data.split("_")[-1])
+    user_id = callback_query.from_user.id
+    
+    # Получаем заметки
+    notes = await db_chat.get_task_notes(task_id, user_id)
+    
+    task = await db.get_task(task_id)
+    title = task[1] if task else "Задание"
+    
+    if not notes:
+        text = f"""
+📝 <b>Заметки по заданию</b>
+
+<b>📋 {title}</b>
+
+📭 Заметок пока нет.
+
+Добавьте заметку чтобы не забыть важную информацию!
+        """
+    else:
+        text = f"""
+📝 <b>Заметки по заданию</b>
+
+<b>📋 {title}</b>
+
+        """
+        
+        for i, note in enumerate(notes[:10], 1):
+            note_id, task_id, author_id, note_text, created_date, is_private, author_name = note
+            
+            privacy = "🔒" if is_private else "📖"
+            try:
+                date_obj = datetime.fromisoformat(created_date)
+                date_str = date_obj.strftime("%d.%m %H:%M")
+            except:
+                date_str = "недавно"
+            
+            text += f"{privacy} <b>{author_name}</b> [{date_str}]:\n{note_text}\n\n"
+    
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="➕ Добавить заметку", callback_data=f"add_note_{task_id}")],
+        [InlineKeyboardButton(text="🔙 К чатам", callback_data=f"task_chats_{task_id}")]
+    ])
+    
+    await callback_query.message.edit_text(
+        text,
+        reply_markup=keyboard,
+        parse_mode="HTML"
+    )
+
+@dp.callback_query(F.data.startswith("add_note_"))
+async def add_task_note(callback_query: CallbackQuery, state: FSMContext):
+    """Начать добавление заметки"""
+    task_id = int(callback_query.data.split("_")[-1])
+    await state.update_data(task_id=task_id)
+    
+    await callback_query.message.edit_text(
+        "📝 <b>Добавить заметку</b>\n\nВведите текст заметки:",
+        parse_mode="HTML"
+    )
+    
+    await state.set_state(NotesStates.waiting_for_note)
+
+@dp.message(NotesStates.waiting_for_note)
+async def process_task_note(message: Message, state: FSMContext):
+    """Обработать добавление заметки"""
+    data = await state.get_data()
+    task_id = data['task_id']
+    user_id = message.from_user.id
+    
+    # Сохраняем заметку
+    await db_chat.add_task_note(task_id, user_id, message.text, is_private=False)
+    
+    await message.answer(
+        "✅ Заметка добавлена!",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="📝 Показать заметки", callback_data=f"task_notes_{task_id}")]
+        ])
+    )
+    
+    await state.clear()
+
 # ========================= СОЗДАНИЕ ЗАДАНИЙ =========================
 
 @dp.message(F.text == "📝 Создать задание")
@@ -199,7 +355,8 @@ async def create_task_start(message: Message, state: FSMContext):
 async def task_title_received(message: Message, state: FSMContext):
     await state.update_data(title=message.text)
     await message.answer(
-        "📝 <b>Описание задания</b>\n\nОпишите подробно что нужно сделать:"
+        "📝 <b>Описание задания</b>\n\nОпишите подробно что нужно сделать:",
+        parse_mode="HTML"
     )
     await state.set_state(TaskCreationStates.waiting_for_description)
 
@@ -207,7 +364,8 @@ async def task_title_received(message: Message, state: FSMContext):
 async def task_description_received(message: Message, state: FSMContext):
     await state.update_data(description=message.text)
     await message.answer(
-        "💰 <b>Стоимость</b>\n\nУкажите предполагаемую стоимость задания (в рублях):"
+        "💰 <b>Стоимость</b>\n\nУкажите предполагаемую стоимость задания (в рублях):",
+        parse_mode="HTML"
     )
     await state.set_state(TaskCreationStates.waiting_for_price)
 
@@ -217,7 +375,8 @@ async def task_price_received(message: Message, state: FSMContext):
         price = int(message.text)
         await state.update_data(price=price)
         await message.answer(
-            "📍 <b>Адрес</b>\n\nУкажите адрес выполнения задания:"
+            "📍 <b>Адрес</b>\n\nУкажите адрес выполнения задания:",
+            parse_mode="HTML"
         )
         await state.set_state(TaskCreationStates.waiting_for_location)
     except ValueError:
@@ -407,7 +566,7 @@ async def remove_user_role(callback_query: CallbackQuery):
         reply_markup=get_role_management_keyboard(user_roles)
     )
 
-# ========================= ОРИГИНАЛЬНЫЕ ОБРАБОТЧИКИ =========================
+# ========================= ОСНОВНЫЕ ФУНКЦИИ (БЕЗ ИЗМЕНЕНИЙ) =========================
 
 @dp.message(F.text == "🔍 Поиск заданий")
 async def show_tasks(message: Message):
@@ -483,6 +642,7 @@ async def show_profile(message: Message):
         parse_mode="HTML"
     )
 
+# Остальные обработчики...
 @dp.message(F.text == "📋 Мои заказы")
 async def show_my_orders(message: Message):
     """Показать заказы пользователя"""
@@ -500,7 +660,7 @@ async def show_my_orders(message: Message):
     else:
         text = f"📋 <b>Мои заказы</b> ({len(responses)})\n\n"
         
-        for i, response in enumerate(responses[:10], 1):  # Показываем последние 10
+        for i, response in enumerate(responses[:10], 1):
             response_id, user_id, task_id, response_date, status, worker_notes, is_present, completed, rating_from_customer, rating_from_worker, title, price_worker, location = response
             
             status_emoji = {
@@ -515,7 +675,13 @@ async def show_my_orders(message: Message):
             text += f"<b>{i}. {title}</b>\n"
             text += f"💰 {price_worker:,} ₽ | 📍 {location}\n"
             text += f"{status_emoji} Статус: {status}\n"
-            text += f"📅 Отклик: {date_str}\n\n"
+            text += f"📅 Отклик: {date_str}\n"
+            
+            # Добавляем кнопку чата если отклик принят
+            if status == 'accepted':
+                text += f"💬 /chat_{task_id} - открыть чат\n"
+            
+            text += "\n"
     
     await message.answer(
         text,
@@ -523,7 +689,30 @@ async def show_my_orders(message: Message):
         parse_mode="HTML"
     )
 
-# Остальные обработчики остаются теми же...
+# Обработчик команды открытия чата
+@dp.message(F.text.startswith("/chat_"))
+async def open_task_chat_direct(message: Message):
+    """Прямое открытие чата задания"""
+    try:
+        task_id = int(message.text.split("_")[1])
+        user_id = message.from_user.id
+        
+        # Создаем фейковый callback_query для использования существующей функции
+        class FakeCallbackQuery:
+            def __init__(self, user_id, task_id, message):
+                self.from_user = types.User(id=user_id, is_bot=False, first_name="User")
+                self.data = f"task_chats_{task_id}"
+                self.message = message
+        
+        fake_callback = FakeCallbackQuery(user_id, task_id, message)
+        
+        # Показываем чаты задания
+        await chat_system.show_task_chats(fake_callback)
+        
+    except (ValueError, IndexError):
+        await message.answer("❌ Неверный формат команды")
+
+# Обработчики основных функций (напоминания, настройки, поддержка)
 @dp.message(F.text == "📅 Напоминания")
 async def show_reminders(message: Message):
     """Показать напоминания пользователя (задача 4)"""
@@ -588,6 +777,7 @@ async def show_notifications(message: Message):
 • 📞 Ответы заказчиков на ваши отклики
 • 📅 Напоминания о событиях
 • 🏖️ Окончание отпуска
+• 💬 Новые сообщения в чатах
     """
     
     keyboard = get_settings_keyboard()
@@ -652,9 +842,7 @@ async def show_support(message: Message):
         parse_mode="HTML"
     )
 
-# Остальные обработчики (календарь, задания, навигация) остаются теми же
-# ... (включаем все остальные обработчики из оригинального файла)
-
+# Обработчики задач и навигации
 async def send_tasks_page(message_or_query, page=0, edit=False):
     """Отправить страницу с заданиями"""
     tasks = await db.get_tasks(limit=50)  # Получаем больше для пагинации
@@ -716,7 +904,101 @@ async def send_tasks_page(message_or_query, page=0, edit=False):
     else:
         await message_or_query.answer(text, reply_markup=keyboard, parse_mode="HTML")
 
-# Добавляем недостающие обработчики...
+@dp.message(F.text.startswith("/task_"))
+async def show_task_details(message: Message):
+    """Показать детали задания с новыми возможностями"""
+    try:
+        task_id = int(message.text.split("_")[1])
+        task = await db.get_task(task_id)
+        
+        if not task:
+            await message.answer("❌ Задание не найдено")
+            return
+        
+        # Распаковываем расширенные данные задания
+        task_id, title, description, price_customer, price_worker, location, category, created_date, is_active, is_moderated, customer_id, admin_notes, required_roles, required_count, hours, only_verified = task
+        
+        try:
+            created = datetime.fromisoformat(created_date.replace('Z', '+00:00'))
+            date_str = created.strftime("%d.%m.%Y в %H:%M")
+        except:
+            date_str = "Неизвестно"
+        
+        # Определяем какую цену показать
+        user_id = message.from_user.id
+        user = await db.get_user(user_id)
+        user_type = user[7] if user else 'worker'
+        
+        if user_type == 'customer':
+            display_price = price_customer or price_worker or 0
+        else:
+            display_price = price_worker or price_customer or 0
+        
+        text = f"""
+📋 <b>{title}</b>
+
+💰 <b>Оплата:</b> {display_price:,} ₽
+📍 <b>Адрес:</b> {location}
+🏷️ <b>Категория:</b> {category}
+🗓️ <b>Опубликовано:</b> {date_str}
+⏰ <b>Продолжительность:</b> {hours} часов
+👥 <b>Требуется:</b> {required_count} человек
+
+📝 <b>Описание:</b>
+{description}
+
+💡 <b>Что нужно знать:</b>
+• Будьте пунктуальны
+• Уточните детали у заказчика
+• Возьмите с собой документы
+        """
+        
+        if only_verified:
+            text += "\n🔒 <b>Только для проверенных исполнителей</b>"
+        
+        # Создаем клавиатуру с новыми возможностями
+        buttons = []
+        
+        if user_type == 'worker':
+            buttons.extend([
+                [InlineKeyboardButton(text="✅ Откликнуться", callback_data=f"respond_{task_id}")],
+                [InlineKeyboardButton(text="💬 Чаты задания", callback_data=f"task_chats_{task_id}")],
+                [
+                    InlineKeyboardButton(text="📞 Связаться", callback_data=f"contact_{task_id}"),
+                    InlineKeyboardButton(text="❤️ В избранное", callback_data=f"favorite_{task_id}")
+                ]
+            ])
+        elif user_type == 'customer':
+            buttons.extend([
+                [InlineKeyboardButton(text="✏️ Редактировать", callback_data=f"edit_task_{task_id}")],
+                [
+                    InlineKeyboardButton(text="👥 Отклики", callback_data=f"task_responses_{task_id}"),
+                    InlineKeyboardButton(text="💬 Чаты задания", callback_data=f"task_chats_{task_id}")
+                ]
+            ])
+        elif user_type == 'admin':
+            buttons.extend([
+                [InlineKeyboardButton(text="✅ Модерировать", callback_data=f"moderate_task_{task_id}")],
+                [
+                    InlineKeyboardButton(text="👥 Участники", callback_data=f"task_participants_{task_id}"),
+                    InlineKeyboardButton(text="💬 Все чаты", callback_data=f"admin_all_chats_{task_id}")
+                ]
+            ])
+        
+        buttons.append([InlineKeyboardButton(text="🔙 Назад к списку", callback_data="back_to_tasks")])
+        
+        keyboard = InlineKeyboardMarkup(inline_keyboard=buttons)
+        
+        await message.answer(
+            text,
+            reply_markup=keyboard,
+            parse_mode="HTML"
+        )
+        
+    except (ValueError, IndexError):
+        await message.answer("❌ Неверный формат команды")
+
+# Навигационные обработчики
 @dp.callback_query(F.data == "back_to_main")
 async def back_to_main(callback_query: CallbackQuery):
     """Вернуться в главное меню"""
@@ -729,6 +1011,11 @@ async def back_to_main(callback_query: CallbackQuery):
         reply_markup=get_main_keyboard_with_admin(user_type),
         parse_mode="HTML"
     )
+
+@dp.callback_query(F.data == "back_to_tasks")
+async def back_to_tasks(callback_query: CallbackQuery):
+    """Вернуться к списку задач"""
+    await send_tasks_page(callback_query, page=0, edit=True)
 
 @dp.callback_query(F.data == "toggle_notifications")
 async def toggle_notifications(callback_query: CallbackQuery):
@@ -747,8 +1034,12 @@ async def toggle_notifications(callback_query: CallbackQuery):
 
 async def main():
     """Главная функция запуска бота"""
-    # Инициализируем базу данных
+    # Инициализируем базы данных
     await db.init_db()
+    await db_chat.init_chat_tables()
+    
+    logger.info("✅ База данных инициализирована")
+    logger.info("🚀 Запуск бота с полной функциональностью...")
     
     # Запускаем поллинг
     try:

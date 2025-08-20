@@ -54,8 +54,12 @@ async def demo_bot_functionality():
         
         # Получаем статистику
         tasks = await db.get_tasks()
-        users = await db.execute_query("SELECT COUNT(*) FROM users")
-        user_count = users[0][0] if users else 0
+        
+        # Подсчитываем пользователей
+        async with aiosqlite.connect(db.db_path) as conn:
+            async with conn.execute("SELECT COUNT(*) FROM users") as cursor:
+                result = await cursor.fetchone()
+                user_count = result[0] if result else 0
         
         logger.info("\n📈 Статистика бота:")
         logger.info(f"   👥 Пользователей в базе: {user_count}")

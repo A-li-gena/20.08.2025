@@ -260,3 +260,46 @@ class Database:
                     VALUES (?, ?, ?, ?, ?, ?, 1)
                 """, (title, description, price_customer, price_worker, location, category))
             await db.commit()
+
+    # Новые методы для расширенной функциональности
+    async def get_users_by_type(self, user_type='admin'):
+        """Получить пользователей по типу"""
+        async with aiosqlite.connect(self.db_path) as db:
+            cursor = await db.execute("""
+                SELECT * FROM users WHERE user_type = ?
+            """, (user_type,))
+            return await cursor.fetchall()
+
+    async def update_task_price_customer(self, task_id: int, price: int):
+        """Обновить цену для заказчика"""
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute("""
+                UPDATE tasks SET price_customer = ? WHERE id = ?
+            """, (price, task_id))
+            await db.commit()
+
+    async def update_task_price_worker(self, task_id: int, price: int):
+        """Обновить цену для работника"""
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute("""
+                UPDATE tasks SET price_worker = ? WHERE id = ?
+            """, (price, task_id))
+            await db.commit()
+
+    async def reject_task(self, task_id: int, moderator_id: int):
+        """Отклонить задание"""
+        async with aiosqlite.connect(self.db_path) as db:
+            # Помечаем задание как неактивное
+            await db.execute("""
+                UPDATE tasks SET is_active = 0 WHERE id = ?
+            """, (task_id,))
+            
+            # Обновляем статус в очереди модерации
+            await db.execute("""
+                UPDATE moderation_queue SET 
+                status = 'rejected', moderator_id = ?, 
+                moderated_date = datetime('now')
+                WHERE task_id = ?
+            """, (moderator_id, task_id))
+            
+            await db.commit()

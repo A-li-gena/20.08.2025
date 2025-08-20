@@ -67,7 +67,7 @@ def get_task_keyboard(task_id):
             [
                 InlineKeyboardButton(
                     text="🌐 Открыть в Web App", 
-                    web_app=WebAppInfo(url=f"https://your-ngrok-url.ngrok.io?task={task_id}")
+                    web_app=WebAppInfo(url="http://localhost:8000")
                 )
             ],
             [

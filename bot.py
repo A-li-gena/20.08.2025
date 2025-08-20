@@ -833,6 +833,139 @@ async def ignore_callback(callback: CallbackQuery):
     """Игнорировать callback (для декоративных кнопок)"""
     await callback.answer()
 
+# FSM обработчики для создания заданий
+@dp.message(TaskCreationStates.waiting_for_title)
+async def task_title_handler(message: Message, state: FSMContext):
+    """Обработчик названия задания"""
+    await handle_task_title(message, state)
+
+@dp.message(TaskCreationStates.waiting_for_description)
+async def task_description_handler(message: Message, state: FSMContext):
+    """Обработчик описания задания"""
+    await handle_task_description(message, state)
+
+@dp.message(TaskCreationStates.waiting_for_price)
+async def task_price_handler(message: Message, state: FSMContext):
+    """Обработчик цены задания"""
+    await handle_task_price(message, state)
+
+@dp.message(TaskCreationStates.waiting_for_location)
+async def task_location_handler(message: Message, state: FSMContext):
+    """Обработчик адреса задания"""
+    await handle_task_location(message, state)
+
+@dp.message(TaskCreationStates.waiting_for_workers_count)
+async def task_workers_handler(message: Message, state: FSMContext):
+    """Обработчик количества работников"""
+    await handle_workers_count(message, state)
+
+# Callback обработчики для создания заданий
+@dp.callback_query(F.data.startswith("metro_"))
+async def task_metro_callback(callback: CallbackQuery, state: FSMContext):
+    """Обработчик выбора метро для задания"""
+    metro_station = callback.data[6:]  # Убираем "metro_"
+    await state.update_data(metro_station=metro_station)
+    
+    await callback.message.edit_text(
+        f"🚇 Выбрано метро: {metro_station}\n\n📅 <b>Выберите дату выполнения:</b>",
+        reply_markup=get_calendar_keyboard(),
+        parse_mode="HTML"
+    )
+    await state.set_state(TaskCreationStates.waiting_for_date)
+    await callback.answer()
+
+@dp.callback_query(F.data.startswith("date_"), TaskCreationStates.waiting_for_date)
+async def task_date_callback(callback: CallbackQuery, state: FSMContext):
+    """Обработчик выбора даты для задания"""
+    await handle_task_date_selection(callback, state)
+
+@dp.callback_query(F.data.startswith("time_"), TaskCreationStates.waiting_for_time)
+async def task_time_callback(callback: CallbackQuery, state: FSMContext):
+    """Обработчик выбора времени для задания"""
+    await handle_task_time_selection(callback, state)
+
+@dp.callback_query(F.data.startswith("hours_"), TaskCreationStates.waiting_for_hours)
+async def task_hours_callback(callback: CallbackQuery, state: FSMContext):
+    """Обработчик выбора часов для задания"""
+    await handle_task_hours_selection(callback, state)
+
+@dp.callback_query(F.data.startswith("role_"))
+async def task_role_callback(callback: CallbackQuery, state: FSMContext):
+    """Обработчик выбора ролей для задания"""
+    await handle_role_selection(callback, state)
+
+@dp.callback_query(F.data == "roles_done")
+async def task_roles_done_callback(callback: CallbackQuery, state: FSMContext):
+    """Завершение выбора ролей"""
+    await handle_role_selection(callback, state)
+
+@dp.callback_query(F.data == "confirm_task_creation")
+async def confirm_task_callback(callback: CallbackQuery, state: FSMContext):
+    """Подтверждение создания задания"""
+    await confirm_task_creation(callback, state, db)
+
+@dp.callback_query(F.data == "cancel_task_creation")
+async def cancel_task_callback(callback: CallbackQuery, state: FSMContext):
+    """Отмена создания задания"""
+    await cancel_task_creation(callback, state)
+
+# FSM обработчики для модерации
+@dp.message(AdminStates.waiting_for_customer_price)
+async def admin_customer_price_handler(message: Message, state: FSMContext):
+    """Обработчик цены для заказчика при модерации"""
+    await handle_customer_price_input(message, state)
+
+@dp.message(AdminStates.waiting_for_worker_price)
+async def admin_worker_price_handler(message: Message, state: FSMContext):
+    """Обработчик цены для исполнителя при модерации"""
+    await handle_worker_price_input(message, state)
+
+@dp.message(AdminStates.waiting_for_admin_notes)
+async def admin_notes_handler(message: Message, state: FSMContext):
+    """Обработчик заметок администратора"""
+    await handle_admin_notes_input(message, state, db, bot)
+
+@dp.message(AdminStates.waiting_for_broadcast_message)
+async def broadcast_message_handler(message: Message, state: FSMContext):
+    """Обработчик сообщения для рассылки"""
+    await handle_broadcast_message(message, state, db, bot)
+
+# Callback обработчики для модерации
+@dp.callback_query(F.data.startswith("moderate_"))
+async def moderate_task_callback(callback: CallbackQuery, state: FSMContext):
+    """Callback для модерации задания"""
+    await handle_moderate_task(callback, state, db, ADMIN_IDS)
+
+@dp.callback_query(F.data.startswith("approve_moderated_"))
+async def approve_moderated_callback(callback: CallbackQuery):
+    """Одобрение промодерированного задания заказчиком"""
+    await handle_customer_approval(callback, db)
+
+@dp.callback_query(F.data.startswith("reject_moderated_"))
+async def reject_moderated_callback(callback: CallbackQuery):
+    """Отклонение промодерированного задания заказчиком"""
+    await handle_customer_approval(callback, db)
+
+@dp.callback_query(F.data.startswith("approve_"))
+async def quick_approve_callback(callback: CallbackQuery):
+    """Быстрое одобрение задания админом"""
+    await handle_quick_approve(callback, db, bot, ADMIN_IDS)
+
+@dp.callback_query(F.data.startswith("reject_"))
+async def quick_reject_callback(callback: CallbackQuery):
+    """Быстрое отклонение задания админом"""
+    await handle_quick_reject(callback, db, bot, ADMIN_IDS)
+
+@dp.callback_query(F.data == "confirm_broadcast")
+async def confirm_broadcast_callback(callback: CallbackQuery, state: FSMContext):
+    """Подтверждение рассылки"""
+    await confirm_broadcast(callback, state, db, bot)
+
+@dp.callback_query(F.data == "cancel_broadcast")
+async def cancel_broadcast_callback(callback: CallbackQuery, state: FSMContext):
+    """Отмена рассылки"""
+    await cancel_broadcast(callback, state)
+
 async def main():
     """Главная функция запуска бота"""
     # Инициализируем базу данных

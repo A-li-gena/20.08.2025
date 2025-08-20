@@ -101,7 +101,90 @@ async def cmd_set_customer(message: Message):
         parse_mode="HTML"
     )
 
-@dp.message(Command("worker"))
+@dp.message(Command("help"))
+async def cmd_help(message: Message):
+    """Команда помощи"""
+    help_text = """
+🤖 <b>Справка по боту MoveSPB</b>
+
+<b>📋 Основные команды:</b>
+• /start - Перезапустить бота
+• /help - Показать эту справку
+• /admin - Стать администратором
+• /customer - Стать заказчиком  
+• /worker - Стать исполнителем
+
+<b>🎯 Роли пользователей:</b>
+• 👷 <b>Исполнитель</b> - ищет и выполняет задания
+• 👤 <b>Заказчик</b> - создает задания для исполнителей
+• 🔑 <b>Администратор</b> - модерирует задания и управляет системой
+
+<b>🔥 Основные функции:</b>
+• 🔍 Поиск заданий с фильтрами
+• 📅 Календарь для выбора дат
+• 💰 Sistema ценообразования (разные цены для заказчиков и исполнителей)
+• ⭐ Система рейтингов и статуса "проверенный"
+• 🏖️ Управление отпусками
+• 📅 Напоминания и уведомления
+• 💬 Чаты и поддержка
+
+<b>🚇 Доступные станции метро:</b>
+Включая новую станцию "Горный институт" и исправленную "Чёрная речка"
+
+<i>По вопросам обращайтесь в поддержку!</i>
+    """
+    
+    await message.answer(help_text, parse_mode="HTML")
+
+@dp.message(Command("status"))
+async def cmd_status(message: Message):
+    """Показать статус системы"""
+    user_id = message.from_user.id
+    user = await db.get_user(user_id)
+    
+    if not user:
+        await message.answer("❌ Пользователь не найден")
+        return
+    
+    # Получаем статистику системы
+    async with aiosqlite.connect(db.db_path) as db_conn:
+        # Общее количество пользователей
+        cursor = await db_conn.execute("SELECT COUNT(*) FROM users")
+        total_users = (await cursor.fetchone())[0]
+        
+        # Активные задания
+        cursor = await db_conn.execute("SELECT COUNT(*) FROM tasks WHERE status = 'active'")
+        active_tasks = (await cursor.fetchone())[0]
+        
+        # Задания на модерации
+        cursor = await db_conn.execute("SELECT COUNT(*) FROM tasks WHERE status = 'pending'")
+        pending_tasks = (await cursor.fetchone())[0]
+        
+        # Проверенные исполнители
+        cursor = await db_conn.execute("SELECT COUNT(*) FROM users WHERE is_verified = 1")
+        verified_users = (await cursor.fetchone())[0]
+    
+    status_text = f"""
+📊 <b>Статус системы MoveSPB</b>
+
+<b>👥 Пользователи:</b>
+• Всего зарегистрировано: {total_users}
+• Проверенных исполнителей: {verified_users}
+
+<b>📋 Задания:</b>
+• Активных заданий: {active_tasks}
+• На модерации: {pending_tasks}
+
+<b>👤 Ваш статус:</b>
+• Роль: {user[4].title()}
+• Проверенный: {'✅ Да' if user[8] else '❌ Нет'}
+• Рейтинг: {user[10]:.1f}/5.0
+• Выполнено заданий: {user[9]}
+
+<b>🕐 Система запущена и работает нормально!</b>
+    """
+    
+    await message.answer(status_text, parse_mode="HTML")
 async def cmd_set_worker(message: Message):
     """Команда для установки роли работника"""
     user_id = message.from_user.id

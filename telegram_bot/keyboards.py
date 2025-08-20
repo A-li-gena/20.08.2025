@@ -21,7 +21,7 @@ def get_main_keyboard():
                 # Добавляем кнопку Web App
                 KeyboardButton(
                     text="🌐 Открыть Web-приложение", 
-                    web_app=WebAppInfo(url="https://your-ngrok-url.ngrok.io")  # Замените на ваш URL
+                    web_app=WebAppInfo(url="http://localhost:8000")  # Замените на ваш URL
                 )
             ]
         ],

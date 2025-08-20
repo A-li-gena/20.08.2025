@@ -628,19 +628,27 @@ async def moderate_task_details(message: Message):
 
 # Callback handlers
 # Импорт дополнительных модулей
-from task_creation import (
-    TaskCreationStates, start_task_creation, handle_task_title, 
-    handle_task_description, handle_task_price, handle_task_location,
-    handle_task_date_selection, handle_task_time_selection,
-    handle_task_hours_selection, handle_workers_count, handle_role_selection,
-    confirm_task_creation, cancel_task_creation
-)
-from admin_handlers import (
-    AdminStates, handle_moderate_task, handle_customer_price_input,
-    handle_worker_price_input, handle_admin_notes_input, handle_customer_approval,
-    handle_quick_approve, handle_quick_reject, start_broadcast,
-    handle_broadcast_message, confirm_broadcast, cancel_broadcast
-)
+try:
+    from task_creation import (
+        TaskCreationStates, start_task_creation, handle_task_title, 
+        handle_task_description, handle_task_price, handle_task_location,
+        handle_task_date_selection, handle_task_time_selection,
+        handle_task_hours_selection, handle_workers_count, handle_role_selection,
+        confirm_task_creation, cancel_task_creation
+    )
+    from admin_handlers import (
+        AdminStates, handle_moderate_task, handle_customer_price_input,
+        handle_worker_price_input, handle_admin_notes_input, handle_customer_approval,
+        handle_quick_approve, handle_quick_reject, start_broadcast,
+        handle_broadcast_message, confirm_broadcast, cancel_broadcast
+    )
+except ImportError as e:
+    print(f"Не удалось импортировать дополнительные модули: {e}")
+    # Создаем заглушки для состояний
+    class TaskCreationStates:
+        pass
+    class AdminStates:
+        pass
 
 @dp.callback_query(F.data.startswith("respond_"))
 async def handle_task_response(callback: CallbackQuery):

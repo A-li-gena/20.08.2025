@@ -81,7 +81,35 @@ class AdminStates(StatesGroup):
 # Временное хранилище данных пользователей
 user_data = {}
 
-@dp.message(Command("start"))
+@dp.message(Command("admin"))
+async def cmd_set_admin(message: Message):
+    """Команда для установки роли администратора"""
+    user_id = message.from_user.id
+    await db.set_user_role(user_id, 'admin')
+    await message.answer(
+        "🔑 <b>Роль изменена!</b>\n\nВы теперь администратор. Перезапустите бота командой /start для обновления меню.",
+        parse_mode="HTML"
+    )
+
+@dp.message(Command("customer"))
+async def cmd_set_customer(message: Message):
+    """Команда для установки роли заказчика"""
+    user_id = message.from_user.id
+    await db.set_user_role(user_id, 'customer')
+    await message.answer(
+        "👤 <b>Роль изменена!</b>\n\nВы теперь заказчик. Перезапустите бота командой /start для обновления меню.",
+        parse_mode="HTML"
+    )
+
+@dp.message(Command("worker"))
+async def cmd_set_worker(message: Message):
+    """Команда для установки роли работника"""
+    user_id = message.from_user.id
+    await db.set_user_role(user_id, 'worker')
+    await message.answer(
+        "👷 <b>Роль изменена!</b>\n\nВы теперь исполнитель. Перезапустите бота командой /start для обновления меню.",
+        parse_mode="HTML"
+    )
 async def cmd_start(message: Message):
     """Обработчик команды /start"""
     user_id = message.from_user.id

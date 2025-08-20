@@ -39,6 +39,52 @@ LOCK_FILE = Path("bot.lock")
 # Флаг для graceful shutdown
 shutdown_event = asyncio.Event()
 
+def check_bot_running():
+    """Проверить, запущен ли уже бот"""
+    if LOCK_FILE.exists():
+        try:
+            with open(LOCK_FILE, 'r') as f:
+                pid = int(f.read().strip())
+            
+            # Проверяем, существует ли процесс
+            try:
+                os.kill(pid, 0)  # Сигнал 0 не убивает процесс, а только проверяет его существование
+                return True
+            except OSError:
+                # Процесс не существует, удаляем старый lock файл
+                LOCK_FILE.unlink()
+                return False
+        except (ValueError, FileNotFoundError):
+            # Некорректный lock файл, удаляем его
+            LOCK_FILE.unlink()
+            return False
+    return False
+
+def create_bot_lock():
+    """Создать файл блокировки"""
+    with open(LOCK_FILE, 'w') as f:
+        f.write(str(os.getpid()))
+    logger.info(f"Создан lock файл: {LOCK_FILE} (PID: {os.getpid()})")
+
+def remove_bot_lock():
+    """Удалить файл блокировки"""
+    try:
+        if LOCK_FILE.exists():
+            LOCK_FILE.unlink()
+            logger.info(f"Lock файл удален: {LOCK_FILE}")
+    except Exception as e:
+        logger.error(f"Ошибка при удалении lock файла: {e}")
+
+def signal_handler(signum, frame):
+    """Обработчик сигналов для graceful shutdown"""
+    logger.info(f"Получен сигнал {signum}, завершение работы...")
+    shutdown_event.set()
+
+# Регистрируем обработчики сигналов
+signal.signal(signal.SIGINT, signal_handler)
+signal.signal(signal.SIGTERM, signal_handler)
+atexit.register(remove_bot_lock)
+
 @dp.message(Command("start"))
 async def cmd_start(message: Message):
     """Обработчик команды /start"""

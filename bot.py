@@ -536,11 +536,31 @@ async def moderate_task_details(message: Message):
     await message.answer(text, reply_markup=keyboard, parse_mode="HTML")
 
 # Callback handlers
+# Импорт дополнительных модулей
+from task_creation import (
+    TaskCreationStates, start_task_creation, handle_task_title, 
+    handle_task_description, handle_task_price, handle_task_location,
+    handle_task_date_selection, handle_task_time_selection,
+    handle_task_hours_selection, handle_workers_count, handle_role_selection,
+    confirm_task_creation, cancel_task_creation
+)
+from admin_handlers import (
+    AdminStates, handle_moderate_task, handle_customer_price_input,
+    handle_worker_price_input, handle_admin_notes_input, handle_customer_approval,
+    handle_quick_approve, handle_quick_reject, start_broadcast,
+    handle_broadcast_message, confirm_broadcast, cancel_broadcast
+)
+
 @dp.callback_query(F.data.startswith("respond_"))
 async def handle_task_response(callback: CallbackQuery):
     """Обработка отклика на задание"""
     task_id = callback.data[8:]  # Убираем "respond_"
     user_id = callback.from_user.id
+    
+    # Проверяем, не в отпуске ли пользователь
+    if await db.is_user_on_vacation(user_id):
+        await callback.answer("❌ Вы не можете откликаться на задания, находясь в отпуске!")
+        return
     
     # Добавляем отклик
     response_id = await db.add_response(user_id, task_id)

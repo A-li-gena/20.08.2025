@@ -98,7 +98,7 @@ def get_tasks_navigation(page=0, total_pages=1):
     buttons.append([
         InlineKeyboardButton(
             text="🌐 Открыть в Web App", 
-            web_app=WebAppInfo(url="https://your-ngrok-url.ngrok.io")
+            web_app=WebAppInfo(url="http://localhost:8000")
         )
     ])
     

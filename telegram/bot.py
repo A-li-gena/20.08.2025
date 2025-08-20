@@ -337,7 +337,7 @@ async def reminder_description_received(message: Message, state: FSMContext):
     )
     await state.set_state(ReminderStates.waiting_for_date)
 
-@dp.callback_query(simple_cal_callback.filter())
+@dp.callback_query(SimpleCalendarCallback.filter())
 async def process_calendar_selection(callback_query: CallbackQuery, callback_data: dict, state: FSMContext):
     """Обработка выбора даты в календаре"""
     selected, date = await SimpleCalendar().process_selection(callback_query, callback_data)

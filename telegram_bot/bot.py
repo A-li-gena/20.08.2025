@@ -492,8 +492,26 @@ async def main():
                     
                     if "Conflict: terminated by other getUpdates request" in str(e):
                         logger.warning("⚠️ Обнаружен конфликт с другим экземпляром бота")
-                        logger.info("⏳ Ожидание 5 секунд перед повторной попыткой...")
-                        await asyncio.sleep(5)
+                        logger.info("🧹 Попытка принудительной очистки API...")
+                        
+                        try:
+                            # Принудительно удаляем webhook и сбрасываем обновления
+                            await bot.delete_webhook(drop_pending_updates=True)
+                            await asyncio.sleep(3)  # Увеличиваем задержку
+                            
+                            # Делаем пустой getUpdates запрос для очистки
+                            await bot.get_updates(limit=1, timeout=1)
+                            await asyncio.sleep(2)
+                            
+                            logger.info("✅ API очищен, повторная попытка...")
+                        except Exception as clean_error:
+                            logger.warning(f"⚠️ Ошибка при очистке API: {clean_error}")
+                            
+                        # Увеличиваем задержку для конфликтов
+                        wait_time = 5 + (retry_count * 2)  # 5, 7, 9, 11 секунд...
+                        logger.info(f"⏳ Ожидание {wait_time} секунд перед повторной попыткой...")
+                        await asyncio.sleep(wait_time)
+                        
                     elif retry_count < max_retries:
                         wait_time = min(2 ** retry_count, 30)  # Экспоненциальная задержка, максимум 30 секунд
                         logger.info(f"⏳ Ожидание {wait_time} секунд перед повторной попыткой...")

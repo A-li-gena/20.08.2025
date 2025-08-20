@@ -154,7 +154,21 @@ async def cmd_start(message: Message):
         parse_mode="HTML"
     )
 
-@dp.message(F.text == "🔍 Поиск заданий")
+@dp.message(F.text == "🔙 Обычный режим")
+async def switch_to_normal_mode(message: Message):
+    """Переключение в обычный режим для админов"""
+    user_id = message.from_user.id
+    user = await db.get_user(user_id)
+    
+    if not user or user[4] != 'admin':
+        await message.answer("❌ Эта функция доступна только администраторам")
+        return
+    
+    await message.answer(
+        "👤 <b>Переключение в обычный режим</b>\n\nВы переключились в режим обычного пользователя.",
+        reply_markup=get_main_keyboard(),
+        parse_mode="HTML"
+    )
 async def show_tasks(message: Message):
     """Показать список заданий"""
     await send_tasks_page(message, page=0)

@@ -11,6 +11,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+import aiosqlite
 from aiogram import Bot
 from dotenv import load_dotenv
 

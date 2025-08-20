@@ -59,6 +59,25 @@ class ModerationStates(StatesGroup):
     waiting_for_worker_price = State()
     waiting_for_admin_notes = State()
 
+class TaskCreationStates(StatesGroup):
+    waiting_for_title = State()
+    waiting_for_description = State()
+    waiting_for_price = State()
+    waiting_for_location = State()
+    waiting_for_metro = State()
+    waiting_for_date = State()
+    waiting_for_time = State()
+    waiting_for_hours = State()
+    waiting_for_workers_count = State()
+    waiting_for_roles = State()
+    waiting_for_confirmation = State()
+
+class AdminStates(StatesGroup):
+    waiting_for_customer_price = State()
+    waiting_for_worker_price = State()
+    waiting_for_admin_notes = State()
+    waiting_for_broadcast_message = State()
+
 # Временное хранилище данных пользователей
 user_data = {}
 

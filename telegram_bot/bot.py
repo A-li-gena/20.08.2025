@@ -33,6 +33,12 @@ db = Database()
 # Глобальные переменные для пагинации
 TASKS_PER_PAGE = 3
 
+# Файл блокировки для предотвращения множественного запуска
+LOCK_FILE = Path("bot.lock")
+
+# Флаг для graceful shutdown
+shutdown_event = asyncio.Event()
+
 @dp.message(Command("start"))
 async def cmd_start(message: Message):
     """Обработчик команды /start"""

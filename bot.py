@@ -1,17 +1,26 @@
 import asyncio
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
+import json
+import re
 
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import Command
 from aiogram.types import Message, CallbackQuery
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.fsm.storage.memory import MemoryStorage
 from dotenv import load_dotenv
 
 from database import Database
 from keyboards import (
-    get_main_keyboard, get_profile_keyboard, get_task_keyboard,
-    get_tasks_navigation, get_settings_keyboard, get_back_keyboard
+    get_main_keyboard, get_admin_keyboard, get_customer_keyboard,
+    get_profile_keyboard, get_edit_profile_keyboard, get_task_keyboard,
+    get_tasks_navigation, get_settings_keyboard, get_back_keyboard,
+    get_calendar_keyboard, get_time_keyboard, get_hours_keyboard,
+    get_metro_keyboard, get_vacation_keyboard, get_reminders_keyboard,
+    get_confirmation_keyboard
 )
 
 # Загружаем переменные окружения
@@ -22,12 +31,35 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 # Инициализация бота и диспетчера
-bot = Bot(token=os.getenv('BOT_TOKEN'))
-dp = Dispatcher()
+BOT_TOKEN = "8454762650:AAFYAtVMc2Hv3D5sn4MVvGIxZ_Y4PkwXjMQ"
+bot = Bot(token=BOT_TOKEN)
+storage = MemoryStorage()
+dp = Dispatcher(storage=storage)
 db = Database()
 
-# Глобальные переменные для пагинации
+# Глобальные переменные
 TASKS_PER_PAGE = 3
+ADMIN_IDS = [123456789]  # ID администраторов
+
+# Состояния для FSM
+class UserStates(StatesGroup):
+    waiting_for_name = State()
+    waiting_for_phone = State()
+    waiting_for_custom_time = State()
+    waiting_for_reminder_title = State()
+    waiting_for_reminder_description = State()
+    waiting_for_task_title = State()
+    waiting_for_task_description = State()
+    waiting_for_task_price = State()
+    waiting_for_task_location = State()
+    
+class ModerationStates(StatesGroup):
+    waiting_for_customer_price = State()
+    waiting_for_worker_price = State()
+    waiting_for_admin_notes = State()
+
+# Временное хранилище данных пользователей
+user_data = {}
 
 @dp.message(Command("start"))
 async def cmd_start(message: Message):
@@ -36,8 +68,11 @@ async def cmd_start(message: Message):
     username = message.from_user.username
     first_name = message.from_user.first_name
     
+    # Определяем роль пользователя
+    role = 'admin' if user_id in ADMIN_IDS else 'worker'
+    
     # Добавляем пользователя в БД
-    await db.add_user(user_id, username, first_name)
+    await db.add_user(user_id, username, first_name, role)
     
     welcome_text = f"""
 🎉 <b>Добро пожаловать в MoveSPB!</b>
@@ -48,16 +83,26 @@ async def cmd_start(message: Message):
 
 <b>🔥 Что я умею:</b>
 🔍 Показывать актуальные задания
-💰 Фильтровать по цене и району
+💰 Фильтровать по цене и району  
 📱 Отправлять уведомления о новых заказах
 📊 Вести статистику твоих откликов
+📅 Управлять напоминаниями и отпусками
+💬 Обеспечивать связь с поддержкой
 
 <i>Выберите нужный раздел в меню ниже:</i>
     """
     
+    # Выбираем клавиатуру в зависимости от роли
+    if role == 'admin':
+        keyboard = get_admin_keyboard()
+    elif role == 'customer':
+        keyboard = get_customer_keyboard()
+    else:
+        keyboard = get_main_keyboard()
+    
     await message.answer(
         welcome_text,
-        reply_markup=get_main_keyboard(),
+        reply_markup=keyboard,
         parse_mode="HTML"
     )
 
@@ -66,6 +111,114 @@ async def show_tasks(message: Message):
     """Показать список заданий"""
     await send_tasks_page(message, page=0)
 
+async def send_tasks_page(message_or_query, page=0, edit=False):
+    """Отправить страницу с заданиями"""
+    user_id = message_or_query.from_user.id
+    user = await db.get_user(user_id)
+    
+    if not user:
+        text = "❌ Профиль не найден. Попробуйте начать сначала с /start"
+        if edit:
+            await message_or_query.message.edit_text(text)
+        else:
+            await message_or_query.answer(text)
+        return
+    
+    # Проверяем, не в отпуске ли пользователь
+    if await db.is_user_on_vacation(user_id):
+        text = """
+🏖️ <b>Вы в отпуске</b>
+
+Вы находитесь в отпуске и не можете видеть новые задания.
+        """
+        if edit:
+            await message_or_query.message.edit_text(text, parse_mode="HTML")
+        else:
+            await message_or_query.answer(text, parse_mode="HTML")
+        return
+    
+    # Получаем задания
+    tasks = await db.get_tasks(limit=50, user_id=user_id)
+    
+    if not tasks:
+        text = """
+🔍 <b>Поиск заданий</b>
+
+📭 Сейчас нет доступных заданий.
+Попробуйте проверить позже!
+        """
+        keyboard = get_back_keyboard()
+    else:
+        # Пагинация
+        total_pages = (len(tasks) - 1) // TASKS_PER_PAGE + 1
+        start_idx = page * TASKS_PER_PAGE
+        end_idx = start_idx + TASKS_PER_PAGE
+        page_tasks = tasks[start_idx:end_idx]
+        
+        text = f"🔍 <b>Поиск заданий</b> (стр. {page+1}/{total_pages})\n\n"
+        
+        for i, task in enumerate(page_tasks, start_idx + 1):
+            task_id, title, description, customer_price, worker_price, location, metro_station, category, created_date, work_date, work_time, hours_count, workers_needed, roles_needed, status, customer_id, verified_only, is_urgent, admin_notes, moderated_by, moderated_at = task
+            
+            # Проверяем статус "проверенный"
+            if verified_only and not user[8]:  # is_verified field
+                continue
+            
+            urgent_text = "🔥 СРОЧНО! " if is_urgent else ""
+            verified_text = "✅ Только проверенные" if verified_only else ""
+            
+            text += f"<b>{i}. {urgent_text}{title}</b>\n"
+            text += f"💰 {worker_price:,} ₽ | 📍 {location}\n"
+            text += f"🚇 {metro_station} | 👥 {workers_needed} чел.\n"
+            text += f"📅 {work_date} в {work_time} ({hours_count}ч)\n"
+            if verified_text:
+                text += f"{verified_text}\n"
+            text += f"/task_{task_id.replace('-', '_')}\n\n"
+        
+        keyboard = get_tasks_navigation(page, total_pages)
+    
+    if edit:
+        await message_or_query.message.edit_text(text, reply_markup=keyboard, parse_mode="HTML")
+    else:
+        await message_or_query.answer(text, reply_markup=keyboard, parse_mode="HTML")
+
+@dp.message(F.text.startswith("/task_"))
+async def show_task_details(message: Message):
+    """Показать детали задания"""
+    task_id = message.text[6:].replace('_', '-')  # Убираем /task_ и заменяем _ на -
+    user_id = message.from_user.id
+    user = await db.get_user(user_id)
+    
+    task = await db.get_task(task_id)
+    if not task:
+        await message.answer("❌ Задание не найдено")
+        return
+    
+    task_id, title, description, customer_price, worker_price, location, metro_station, category, created_date, work_date, work_time, hours_count, workers_needed, roles_needed, status, customer_id, verified_only, is_urgent, admin_notes, moderated_by, moderated_at = task
+    
+    urgent_text = "🔥 СРОЧНО! " if is_urgent else ""
+    verified_text = "\n✅ Только для проверенных исполнителей" if verified_only else ""
+    
+    text = f"""
+<b>{urgent_text}{title}</b>
+
+📝 <b>Описание:</b>
+{description}
+
+💰 <b>Оплата:</b> {worker_price:,} ₽
+📍 <b>Адрес:</b> {location}
+🚇 <b>Метро:</b> {metro_station}
+📅 <b>Дата:</b> {work_date}
+⏰ <b>Время:</b> {work_time}
+⏱️ <b>Продолжительность:</b> {hours_count} часов
+👥 <b>Требуется:</b> {workers_needed} человек
+🏷️ <b>Категория:</b> {category}{verified_text}
+    """
+    
+    keyboard = get_task_keyboard(task_id, user[4] if user else 'worker')  # role field
+    
+    await message.answer(text, reply_markup=keyboard, parse_mode="HTML")
+
 @dp.message(F.text == "👤 Мой профиль")
 async def show_profile(message: Message):
     """Показать профиль пользователя"""
@@ -73,10 +226,15 @@ async def show_profile(message: Message):
     user = await db.get_user(user_id)
     
     if user:
-        user_id, username, first_name, phone, reg_date, notifications, is_active = user
+        user_id, username, first_name, phone, reg_date, notifications, is_active, role, is_verified, completed_tasks, rating, skip_count, balance, vacation_start, vacation_end, referral_code, referred_by, bonus_points = user
         
         # Получаем статистику
         responses = await db.get_user_responses(user_id)
+        
+        verified_status = "✅ Проверенный" if is_verified else f"⏳ Не проверенный ({completed_tasks}/10)"
+        vacation_status = ""
+        if vacation_start and vacation_end:
+            vacation_status = f"\n🏖️ Отпуск: {vacation_start} - {vacation_end}"
         
         profile_text = f"""
 👤 <b>Мой профиль</b>
@@ -84,12 +242,20 @@ async def show_profile(message: Message):
 <b>👨‍💼 Имя:</b> {first_name or 'Не указано'}
 <b>📱 Username:</b> @{username or 'Не указан'}
 <b>📞 Телефон:</b> {phone or 'Не указан'}
+<b>🏷️ Роль:</b> {role.title()}
 <b>📅 Дата регистрации:</b> {reg_date[:10] if reg_date else 'Неизвестно'}
 
 📊 <b>Статистика:</b>
 • 📋 Откликов отправлено: {len(responses)}
+• ✅ Заданий выполнено: {completed_tasks}
+• ⭐ Рейтинг: {rating:.1f}/5.0
+• 🎯 Статус: {verified_status}
+• 💰 Баланс: {balance:,.0f} ₽
 • 🔔 Уведомления: {'✅ Включены' if notifications else '❌ Отключены'}
-• 🟢 Статус: {'🟢 Активен' if is_active else '🔴 Неактивен'}
+• 🟢 Статус: {'🟢 Активен' if is_active else '🔴 Неактивен'}{vacation_status}
+
+🎁 <b>Реферальный код:</b> <code>{referral_code}</code>
+• 🎁 Бонусные баллы: {bonus_points}
         """
     else:
         profile_text = "❌ Профиль не найден. Попробуйте начать сначала с /start"
@@ -118,21 +284,26 @@ async def show_my_orders(message: Message):
         text = f"📋 <b>Мои заказы</b> ({len(responses)})\n\n"
         
         for i, response in enumerate(responses[:10], 1):  # Показываем последние 10
-            response_id, user_id, task_id, response_date, status, title, price, location = response
+            response_id, user_id, task_id, response_date, status, on_site, completed, photo_report, customer_rating, worker_rating, title, worker_price, location = response
             
             status_emoji = {
-                'pending': '⏳',
-                'accepted': '✅',
-                'rejected': '❌',
-                'completed': '🎉'
-            }.get(status, '❓')
+                'pending': '⏳ Ожидание',
+                'accepted': '✅ Принят',
+                'rejected': '❌ Отклонен',
+                'completed': '🎉 Выполнен'
+            }.get(status, '❓ Неизвестно')
             
             date_str = response_date[:10] if response_date else 'Неизвестно'
             
             text += f"<b>{i}. {title}</b>\n"
-            text += f"💰 {price:,} ₽ | 📍 {location}\n"
-            text += f"{status_emoji} Статус: {status}\n"
-            text += f"📅 Отклик: {date_str}\n\n"
+            text += f"💰 {worker_price:,} ₽ | 📍 {location}\n"
+            text += f"📊 Статус: {status_emoji}\n"
+            text += f"📅 Отклик: {date_str}\n"
+            
+            if completed and customer_rating:
+                text += f"⭐ Оценка: {customer_rating}/5\n"
+            
+            text += "\n"
     
     await message.answer(
         text,
@@ -163,6 +334,8 @@ async def show_notifications(message: Message):
 • 💰 Задания с высокой оплатой
 • ⚡ Срочные задания
 • 📞 Ответы заказчиков на ваши отклики
+• 📅 Напоминания о предстоящих заданиях
+• 🏖️ Уведомления об окончании отпуска
     """
     
     keyboard = get_settings_keyboard()
@@ -193,29 +366,30 @@ async def show_settings(message: Message):
         parse_mode="HTML"
     )
 
-@dp.message(F.text == "💬 Поддержка")  # Исправлено - добавлен эмодзи из задачи 15
+@dp.message(F.text == "💬 Поддержка")
 async def show_support(message: Message):
-    """Информация о поддержке"""
+    """Информация о поддержке (задание 16)"""
     text = """
 💬 <b>Поддержка</b>
 
-Если у вас возникли вопросы или проблемы:
+Если у вас возникли вопросы или проблемы, мы готовы помочь!
 
-👨‍💼 <b>Администратор:</b> @admin_movespb
-📧 <b>Email:</b> support@movespb.ru
-📱 <b>Телефон:</b> +7 (812) 123-45-67
+<b>📞 Способы связи:</b>
+• 📱 Telegram: @support_movespb
+• 📧 Email: support@movespb.ru
+• 📞 Телефон: +7 (812) 123-45-67
 
-⏰ <b>Время работы:</b>
-Пн-Пт: 09:00 - 18:00
+<b>⏰ Время работы поддержки:</b>
+Пн-Пт: 9:00 - 18:00
 Сб-Вс: 10:00 - 16:00
 
-<b>❓ Часто задаваемые вопросы:</b>
-❓ Как откликнуться на задание?
-❓ Как связаться с заказчиком?
-❓ Что делать если не приходят уведомления?
-❓ Как изменить регион поиска?
+<b>❓ Частые вопросы:</b>
+• Как откликнуться на задание?
+• Как получить статус "проверенный"?
+• Как работает система оплаты?
+• Как оставить отзыв о заказчике?
 
-Ответы на эти и другие вопросы вы найдете в нашем FAQ или можете обратиться к администратору.
+<i>Мы отвечаем в течение 1-2 часов в рабочее время!</i>
     """
     
     await message.answer(
@@ -224,163 +398,338 @@ async def show_support(message: Message):
         parse_mode="HTML"
     )
 
-async def send_tasks_page(message_or_query, page=0, edit=False):
-    """Отправить страницу с заданиями"""
-    tasks = await db.get_tasks(limit=50)  # Получаем больше для пагинации
+@dp.message(F.text == "📅 Напоминания")
+async def show_reminders(message: Message):
+    """Показать напоминания"""
+    user_id = message.from_user.id
+    reminders = await db.get_user_reminders(user_id)
     
-    if not tasks:
-        text = "📭 <b>Заданий пока нет</b>\n\nПопробуйте обновить список позже."
-        keyboard = get_back_keyboard()
+    text = "📅 <b>Напоминания</b>\n\n"
+    
+    if not reminders:
+        text += "📭 У вас нет активных напоминаний.\n\nДобавьте напоминание, чтобы не забыть о важных делах!"
     else:
-        # Пагинация
-        start_idx = page * TASKS_PER_PAGE
-        end_idx = start_idx + TASKS_PER_PAGE
-        page_tasks = tasks[start_idx:end_idx]
-        total_pages = (len(tasks) + TASKS_PER_PAGE - 1) // TASKS_PER_PAGE
-        
-        text = f"🔍 <b>Доступные задания</b> (стр. {page + 1}/{total_pages})\n\n"
-        
-        for i, task in enumerate(page_tasks, 1):
-            task_id, title, description, price, location, category, created_date, is_active = task
+        for i, reminder in enumerate(reminders, 1):
+            reminder_id, user_id, title, description, reminder_date, is_sent, created_at = reminder
             
-            # Форматируем дату
-            try:
-                created = datetime.fromisoformat(created_date.replace('Z', '+00:00'))
-                date_str = created.strftime("%d.%m в %H:%M")
-            except:
-                date_str = "Сегодня"
+            # Парсим дату напоминания
+            reminder_dt = datetime.fromisoformat(reminder_date)
+            date_str = reminder_dt.strftime("%d.%m.%Y в %H:%M")
             
-            text += f"<b>{start_idx + i}. {title}</b>\n"
-            text += f"💰 <b>{price:,} ₽</b>\n"
-            text += f"📍 {location}\n"
-            text += f"🏷️ {category}\n"
-            text += f"🗓️ {date_str}\n\n"
-            
-            # Обрезаем описание если слишком длинное
-            desc = description[:100] + "..." if len(description) > 100 else description
-            text += f"<i>{desc}</i>\n\n"
-            text += f"👆 Нажмите /task_{task_id} для подробностей\n\n"
-            text += "─" * 30 + "\n\n"
-        
-        keyboard = get_tasks_navigation(page, total_pages)
-
-    if edit and hasattr(message_or_query, 'edit_text'):
-        try:
-            await message_or_query.edit_text(text, reply_markup=keyboard, parse_mode="HTML")
-        except:
-            await message_or_query.answer(text, reply_markup=keyboard, parse_mode="HTML")
-    else:
-        await message_or_query.answer(text, reply_markup=keyboard, parse_mode="HTML")
-
-@dp.callback_query(F.data.startswith("tasks_page_"))
-async def navigate_tasks(callback_query: CallbackQuery):
-    """Навигация по страницам задач"""
-    page = int(callback_query.data.split("_")[-1])
-    await send_tasks_page(callback_query, page, edit=True)
-
-@dp.callback_query(F.data == "refresh_tasks")
-async def refresh_tasks(callback_query: CallbackQuery):
-    """Обновить список задач"""
-    await send_tasks_page(callback_query, page=0, edit=True)
-    await callback_query.answer("✅ Список обновлен!")
-
-@dp.callback_query(F.data == "back_to_main")
-async def back_to_main(callback_query: CallbackQuery):
-    """Вернуться в главное меню"""
-    await callback_query.message.delete()
-    await callback_query.message.answer(
-        "🏠 <b>Главное меню</b>\n\nВыберите нужный раздел:",
-        reply_markup=get_main_keyboard(),
+            text += f"<b>{i}. {title}</b>\n"
+            if description:
+                text += f"📝 {description}\n"
+            text += f"⏰ {date_str}\n\n"
+    
+    await message.answer(
+        text,
+        reply_markup=get_reminders_keyboard(),
         parse_mode="HTML"
     )
 
-@dp.callback_query(F.data == "back_to_tasks")
-async def back_to_tasks(callback_query: CallbackQuery):
-    """Вернуться к списку задач"""
-    await send_tasks_page(callback_query, page=0, edit=True)
+@dp.message(F.text == "🏖️ Отпуск")
+async def show_vacation(message: Message):
+    """Показать управление отпуском"""
+    user_id = message.from_user.id
+    user = await db.get_user(user_id)
+    
+    if not user:
+        await message.answer("❌ Профиль не найден")
+        return
+    
+    vacation_start = user[14]
+    vacation_end = user[15]
+    
+    text = "🏖️ <b>Управление отпуском</b>\n\n"
+    
+    if vacation_start and vacation_end:
+        text += f"📅 Текущий отпуск: {vacation_start} - {vacation_end}\n\n"
+        text += "Во время отпуска вам не будут показываться новые задания."
+    else:
+        text += "Вы сейчас не в отпуске.\n\n"
+        text += "Вы можете запланировать отпуск, выбрав даты начала и окончания."
+    
+    await message.answer(
+        text,
+        reply_markup=get_vacation_keyboard(),
+        parse_mode="HTML"
+    )
 
+# Модерация заданий (только для админов)
+@dp.message(F.text == "📋 Модерация заданий")
+async def show_moderation(message: Message):
+    """Показать задания на модерацию (только админы)"""
+    user_id = message.from_user.id
+    
+    if user_id not in ADMIN_IDS:
+        await message.answer("❌ У вас нет прав доступа к этой функции")
+        return
+    
+    # Получаем задания со статусом pending
+    tasks = await db.get_tasks(limit=20, status='pending')
+    
+    if not tasks:
+        text = """
+📋 <b>Модерация заданий</b>
+
+✅ Все задания промодерированы!
+Новые задания появятся здесь автоматически.
+        """
+        keyboard = get_back_keyboard()
+    else:
+        text = f"📋 <b>Модерация заданий</b> ({len(tasks)} на рассмотрении)\n\n"
+        
+        for i, task in enumerate(tasks[:5], 1):  # Показываем первые 5
+            task_id, title, description, customer_price, worker_price, location, metro_station, category, created_date, work_date, work_time, hours_count, workers_needed, roles_needed, status, customer_id, verified_only, is_urgent, admin_notes, moderated_by, moderated_at = task
+            
+            text += f"<b>{i}. {title}</b>\n"
+            text += f"💰 Цена заказчика: {customer_price:,} ₽\n"
+            text += f"📍 {location} | 🚇 {metro_station}\n"
+            text += f"📅 {work_date} в {work_time}\n"
+            text += f"/moderate_{task_id.replace('-', '_')}\n\n"
+        
+        keyboard = get_back_keyboard()
+    
+    await message.answer(text, reply_markup=keyboard, parse_mode="HTML")
+
+@dp.message(F.text.startswith("/moderate_"))
+async def moderate_task_details(message: Message):
+    """Показать детали задания для модерации"""
+    task_id = message.text[10:].replace('_', '-')  # Убираем /moderate_ и заменяем _ на -
+    user_id = message.from_user.id
+    
+    if user_id not in ADMIN_IDS:
+        await message.answer("❌ У вас нет прав доступа к этой функции")
+        return
+    
+    task = await db.get_task(task_id)
+    if not task:
+        await message.answer("❌ Задание не найдено")
+        return
+    
+    task_id, title, description, customer_price, worker_price, location, metro_station, category, created_date, work_date, work_time, hours_count, workers_needed, roles_needed, status, customer_id, verified_only, is_urgent, admin_notes, moderated_by, moderated_at = task
+    
+    text = f"""
+📋 <b>Модерация задания</b>
+
+<b>📝 {title}</b>
+
+<b>Описание:</b>
+{description}
+
+💰 <b>Цена заказчика:</b> {customer_price:,} ₽
+💰 <b>Предлагаемая цена рабочему:</b> {worker_price or 'Не указана'} ₽
+📍 <b>Адрес:</b> {location}
+🚇 <b>Метро:</b> {metro_station}
+📅 <b>Дата:</b> {work_date}
+⏰ <b>Время:</b> {work_time}
+⏱️ <b>Часов:</b> {hours_count}
+👥 <b>Требуется:</b> {workers_needed} человек
+🏷️ <b>Категория:</b> {category}
+✅ <b>Только проверенные:</b> {'Да' if verified_only else 'Нет'}
+
+<b>ID заказчика:</b> {customer_id}
+    """
+    
+    keyboard = get_task_keyboard(task_id, 'admin')
+    
+    await message.answer(text, reply_markup=keyboard, parse_mode="HTML")
+
+# Callback handlers
 @dp.callback_query(F.data.startswith("respond_"))
-async def respond_to_task(callback_query: CallbackQuery):
-    """Откликнуться на задание"""
-    task_id = int(callback_query.data.split("_")[1])
-    user_id = callback_query.from_user.id
+async def handle_task_response(callback: CallbackQuery):
+    """Обработка отклика на задание"""
+    task_id = callback.data[8:]  # Убираем "respond_"
+    user_id = callback.from_user.id
     
-    # Добавляем отклик в БД
-    await db.add_response(user_id, task_id)
+    # Добавляем отклик
+    response_id = await db.add_response(user_id, task_id)
     
-    await callback_query.answer("✅ Отклик отправлен! Заказчик свяжется с вами.")
+    await callback.message.edit_text(
+        "✅ <b>Отклик отправлен!</b>\n\nВаш отклик успешно отправлен заказчику. Ожидайте ответа.",
+        reply_markup=get_back_keyboard(),
+        parse_mode="HTML"
+    )
+    
+    await callback.answer("✅ Отклик отправлен!")
+
+@dp.callback_query(F.data == "add_reminder")
+async def add_reminder_start(callback: CallbackQuery, state: FSMContext):
+    """Начало добавления напоминания"""
+    await callback.message.edit_text(
+        "📅 <b>Добавление напоминания</b>\n\nВведите заголовок напоминания:",
+        parse_mode="HTML"
+    )
+    await state.set_state(UserStates.waiting_for_reminder_title)
+    await callback.answer()
+
+@dp.message(UserStates.waiting_for_reminder_title)
+async def add_reminder_title(message: Message, state: FSMContext):
+    """Получение заголовка напоминания"""
+    await state.update_data(reminder_title=message.text)
+    await message.answer(
+        "📝 <b>Описание напоминания</b>\n\nВведите описание напоминания (или отправьте /skip чтобы пропустить):",
+        parse_mode="HTML"
+    )
+    await state.set_state(UserStates.waiting_for_reminder_description)
+
+@dp.message(UserStates.waiting_for_reminder_description)
+async def add_reminder_description(message: Message, state: FSMContext):
+    """Получение описания напоминания"""
+    description = None if message.text == "/skip" else message.text
+    await state.update_data(reminder_description=description)
+    
+    await message.answer(
+        "📅 <b>Выберите дату напоминания:</b>",
+        reply_markup=get_calendar_keyboard(),
+        parse_mode="HTML"
+    )
+
+@dp.callback_query(F.data.startswith("date_"))
+async def handle_date_selection(callback: CallbackQuery, state: FSMContext):
+    """Обработка выбора даты в календаре"""
+    date_parts = callback.data.split("_")
+    year, month, day = int(date_parts[1]), int(date_parts[2]), int(date_parts[3])
+    
+    selected_date = datetime(year, month, day).date()
+    today = datetime.now().date()
+    
+    if selected_date < today:
+        await callback.answer("❌ Нельзя выбрать прошедшую дату!")
+        return
+    
+    await state.update_data(reminder_date=selected_date)
+    
+    await callback.message.edit_text(
+        f"📅 Выбрана дата: {selected_date.strftime('%d.%m.%Y')}\n\n⏰ <b>Выберите время:</b>",
+        reply_markup=get_time_keyboard(),
+        parse_mode="HTML"
+    )
+    await callback.answer()
+
+@dp.callback_query(F.data.startswith("time_"))
+async def handle_time_selection(callback: CallbackQuery, state: FSMContext):
+    """Обработка выбора времени"""
+    time_str = callback.data[5:]  # Убираем "time_"
+    
+    data = await state.get_data()
+    reminder_date = data.get('reminder_date')
+    reminder_title = data.get('reminder_title')
+    reminder_description = data.get('reminder_description')
+    
+    # Создаем datetime объект
+    hour, minute = map(int, time_str.split(':'))
+    reminder_datetime = datetime.combine(reminder_date, datetime.min.time().replace(hour=hour, minute=minute))
+    
+    # Добавляем напоминание в БД
+    await db.add_reminder(
+        callback.from_user.id, 
+        reminder_title, 
+        reminder_description,
+        reminder_datetime.isoformat()
+    )
+    
+    await callback.message.edit_text(
+        f"✅ <b>Напоминание добавлено!</b>\n\n"
+        f"📝 <b>{reminder_title}</b>\n"
+        f"📅 {reminder_datetime.strftime('%d.%m.%Y в %H:%M')}\n\n"
+        f"Мы напомним вам об этом событии!",
+        reply_markup=get_back_keyboard(),
+        parse_mode="HTML"
+    )
+    
+    await state.clear()
+    await callback.answer("✅ Напоминание добавлено!")
+
+@dp.callback_query(F.data.startswith("cal_"))
+async def handle_calendar_navigation(callback: CallbackQuery):
+    """Навигация по календарю"""
+    action = callback.data.split("_")[1]  # prev или next
+    year = int(callback.data.split("_")[2])
+    month = int(callback.data.split("_")[3])
+    
+    if action == "prev":
+        month -= 1
+        if month == 0:
+            month = 12
+            year -= 1
+    else:  # next
+        month += 1
+        if month == 13:
+            month = 1
+            year += 1
+    
+    # Не позволяем переходить в прошлые месяцы
+    current_date = datetime.now()
+    if year < current_date.year or (year == current_date.year and month < current_date.month):
+        await callback.answer("❌ Нельзя выбрать прошедший месяц!")
+        return
+    
+    await callback.message.edit_reply_markup(
+        reply_markup=get_calendar_keyboard(year, month)
+    )
+    await callback.answer()
+
+@dp.callback_query(F.data == "start_vacation")
+async def start_vacation(callback: CallbackQuery):
+    """Начало оформления отпуска"""
+    await callback.message.edit_text(
+        "🏖️ <b>Оформление отпуска</b>\n\n📅 Выберите дату начала отпуска:",
+        reply_markup=get_calendar_keyboard(),
+        parse_mode="HTML"
+    )
+    await callback.answer()
 
 @dp.callback_query(F.data == "toggle_notifications")
-async def toggle_notifications(callback_query: CallbackQuery):
-    """Переключить уведомления"""
-    user_id = callback_query.from_user.id
+async def toggle_notifications(callback: CallbackQuery):
+    """Переключение уведомлений"""
+    user_id = callback.from_user.id
     user = await db.get_user(user_id)
     
     if user:
-        new_status = not user[5]  # Инвертируем статус уведомлений
+        new_status = not user[5]  # Инвертируем текущий статус
         await db.update_user_notifications(user_id, new_status)
         
         status_text = "включены" if new_status else "отключены"
-        await callback_query.answer(f"🔔 Уведомления {status_text}")
-    else:
-        await callback_query.answer("❌ Ошибка при изменении настроек")
-
-# Обработчик команд /task_ID
-@dp.message(F.text.startswith("/task_"))
-async def show_task_details(message: Message):
-    """Показать детали задания"""
-    try:
-        task_id = int(message.text.split("_")[1])
-        task = await db.get_task(task_id)
-        
-        if not task:
-            await message.answer("❌ Задание не найдено")
-            return
-        
-        task_id, title, description, price, location, category, created_date, is_active = task
-        
-        try:
-            created = datetime.fromisoformat(created_date.replace('Z', '+00:00'))
-            date_str = created.strftime("%d.%m.%Y в %H:%M")
-        except:
-            date_str = "Неизвестно"
-        
-        text = f"""
-📋 <b>{title}</b>
-
-💰 <b>Оплата:</b> {price:,} ₽
-📍 <b>Адрес:</b> {location}
-🏷️ <b>Категория:</b> {category}
-🗓️ <b>Опубликовано:</b> {date_str}
-
-📝 <b>Описание:</b>
-{description}
-
-💡 <b>Что нужно знать:</b>
-• Будьте пунктуальны
-• Уточните детали у заказчика
-• Возьмите с собой документы
-        """
-        
-        await message.answer(
-            text,
-            reply_markup=get_task_keyboard(task_id),
-            parse_mode="HTML"
+        await callback.message.edit_text(
+            f"🔔 Уведомления {status_text}!",
+            reply_markup=get_back_keyboard()
         )
-        
-    except (ValueError, IndexError):
-        await message.answer("❌ Неверный формат команды")
+    
+    await callback.answer()
+
+@dp.callback_query(F.data.startswith("back_"))
+async def handle_back_buttons(callback: CallbackQuery):
+    """Обработка кнопок возврата"""
+    action = callback.data[5:]  # Убираем "back_"
+    
+    if action == "to_main":
+        await callback.message.delete()
+        await cmd_start(callback.message)
+    elif action == "to_tasks":
+        await send_tasks_page(callback, page=0, edit=True)
+    elif action == "to_profile":
+        await callback.message.delete()
+        # Re-send profile message
+        message = callback.message
+        message.from_user = callback.from_user
+        await show_profile(message)
+    
+    await callback.answer()
+
+@dp.callback_query(F.data == "ignore")
+async def ignore_callback(callback: CallbackQuery):
+    """Игнорировать callback (для декоративных кнопок)"""
+    await callback.answer()
 
 async def main():
     """Главная функция запуска бота"""
     # Инициализируем базу данных
     await db.init_db()
     
-    # Запускаем поллинг
-    try:
-        await dp.start_polling(bot)
-    finally:
-        await bot.session.close()
+    # Запускаем бота
+    logger.info("Бот запущен!")
+    await dp.start_polling(bot)
 
 if __name__ == '__main__':
     asyncio.run(main())

@@ -1,8 +1,15 @@
+import os
 from aiogram.types import (ReplyKeyboardMarkup, KeyboardButton, 
                           InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo)
+from dotenv import load_dotenv
+
+load_dotenv()
+
+# Получаем URL веб-приложения из переменных окружения
+WEBAPP_URL = os.getenv('WEBAPP_URL', 'https://yourdomain.com')
 
 def get_main_keyboard():
-    """Главная клавиатура с эмодзи (задача 15)"""
+    """Главная клавиатура с эмодзи и веб-приложением"""
     keyboard = ReplyKeyboardMarkup(
         keyboard=[
             [
@@ -18,12 +25,12 @@ def get_main_keyboard():
                 KeyboardButton(text="💬 Поддержка")
             ],
             [
-                # Добавляем кнопку Web App
+                # Добавляем кнопку Web App только если URL настроен
                 KeyboardButton(
                     text="🌐 Открыть Web-приложение", 
-                    web_app=WebAppInfo(url="http://localhost:8000")
+                    web_app=WebAppInfo(url=WEBAPP_URL)
                 )
-            ]
+            ] if WEBAPP_URL != 'https://yourdomain.com' else []
         ],
         resize_keyboard=True,
         one_time_keyboard=False
@@ -32,49 +39,57 @@ def get_main_keyboard():
 
 def get_profile_keyboard():
     """Клавиатура профиля с эмодзи и Web App"""
-    keyboard = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(text="📝 Редактировать профиль", callback_data="edit_profile")
-            ],
-            [
-                InlineKeyboardButton(text="📊 Статистика", callback_data="statistics")
-            ],
-            [
-                InlineKeyboardButton(
-                    text="🌐 Открыть в Web App", 
-                    web_app=WebAppInfo(url="http://localhost:8000")
-                )
-            ],
-            [
-                InlineKeyboardButton(text="🔙 Назад", callback_data="back_to_main")
-            ]
+    buttons = [
+        [
+            InlineKeyboardButton(text="📝 Редактировать профиль", callback_data="edit_profile")
+        ],
+        [
+            InlineKeyboardButton(text="📊 Статистика", callback_data="statistics")
         ]
-    )
+    ]
+    
+    # Добавляем кнопку Web App только если URL настроен
+    if WEBAPP_URL != 'https://yourdomain.com':
+        buttons.append([
+            InlineKeyboardButton(
+                text="🌐 Открыть в Web App", 
+                web_app=WebAppInfo(url=f"{WEBAPP_URL}?page=profile")
+            )
+        ])
+    
+    buttons.append([
+        InlineKeyboardButton(text="🔙 Назад", callback_data="back_to_main")
+    ])
+    
+    keyboard = InlineKeyboardMarkup(inline_keyboard=buttons)
     return keyboard
 
 def get_task_keyboard(task_id):
     """Клавиатура для задания"""
-    keyboard = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(text="✅ Откликнуться", callback_data=f"respond_{task_id}")
-            ],
-            [
-                InlineKeyboardButton(text="📞 Связаться", callback_data=f"contact_{task_id}"),
-                InlineKeyboardButton(text="❤️ В избранное", callback_data=f"favorite_{task_id}")
-            ],
-            [
-                InlineKeyboardButton(
-                    text="🌐 Открыть в Web App", 
-                    web_app=WebAppInfo(url="http://localhost:8000")
-                )
-            ],
-            [
-                InlineKeyboardButton(text="🔙 Назад к списку", callback_data="back_to_tasks")
-            ]
+    buttons = [
+        [
+            InlineKeyboardButton(text="✅ Откликнуться", callback_data=f"respond_{task_id}")
+        ],
+        [
+            InlineKeyboardButton(text="📞 Связаться", callback_data=f"contact_{task_id}"),
+            InlineKeyboardButton(text="❤️ В избранное", callback_data=f"favorite_{task_id}")
         ]
-    )
+    ]
+    
+    # Добавляем кнопку Web App только если URL настроен
+    if WEBAPP_URL != 'https://yourdomain.com':
+        buttons.append([
+            InlineKeyboardButton(
+                text="🌐 Открыть в Web App", 
+                web_app=WebAppInfo(url=f"{WEBAPP_URL}?task={task_id}")
+            )
+        ])
+    
+    buttons.append([
+        InlineKeyboardButton(text="🔙 Назад к списку", callback_data="back_to_tasks")
+    ])
+    
+    keyboard = InlineKeyboardMarkup(inline_keyboard=buttons)
     return keyboard
 
 def get_tasks_navigation(page=0, total_pages=1):
@@ -94,13 +109,14 @@ def get_tasks_navigation(page=0, total_pages=1):
     if nav_buttons:
         buttons.append(nav_buttons)
     
-    # Кнопка Web App
-    buttons.append([
-        InlineKeyboardButton(
-            text="🌐 Открыть в Web App", 
-            web_app=WebAppInfo(url="http://localhost:8000")
-        )
-    ])
+    # Добавляем кнопку Web App только если URL настроен
+    if WEBAPP_URL != 'https://yourdomain.com':
+        buttons.append([
+            InlineKeyboardButton(
+                text="🌐 Открыть в Web App", 
+                web_app=WebAppInfo(url=f"{WEBAPP_URL}?page=tasks")
+            )
+        ])
     
     # Кнопка обновления
     buttons.append([InlineKeyboardButton(text="🔄 Обновить", callback_data="refresh_tasks")])
@@ -112,28 +128,32 @@ def get_tasks_navigation(page=0, total_pages=1):
 
 def get_settings_keyboard():
     """Клавиатура настроек"""
-    keyboard = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(text="🔔 Уведомления", callback_data="toggle_notifications")
-            ],
-            [
-                InlineKeyboardButton(text="🌍 Регион поиска", callback_data="change_region")
-            ],
-            [
-                InlineKeyboardButton(text="💰 Фильтр по цене", callback_data="price_filter")
-            ],
-            [
-                InlineKeyboardButton(
-                    text="🌐 Настройки в Web App", 
-                    web_app=WebAppInfo(url="http://localhost:8000?page=settings")
-                )
-            ],
-            [
-                InlineKeyboardButton(text="🔙 Назад", callback_data="back_to_main")
-            ]
+    buttons = [
+        [
+            InlineKeyboardButton(text="🔔 Уведомления", callback_data="toggle_notifications")
+        ],
+        [
+            InlineKeyboardButton(text="🌍 Регион поиска", callback_data="change_region")
+        ],
+        [
+            InlineKeyboardButton(text="💰 Фильтр по цене", callback_data="price_filter")
         ]
-    )
+    ]
+    
+    # Добавляем кнопку Web App только если URL настроен
+    if WEBAPP_URL != 'https://yourdomain.com':
+        buttons.append([
+            InlineKeyboardButton(
+                text="🌐 Настройки в Web App", 
+                web_app=WebAppInfo(url=f"{WEBAPP_URL}?page=settings")
+            )
+        ])
+    
+    buttons.append([
+        InlineKeyboardButton(text="🔙 Назад", callback_data="back_to_main")
+    ])
+    
+    keyboard = InlineKeyboardMarkup(inline_keyboard=buttons)
     return keyboard
 
 def get_back_keyboard():

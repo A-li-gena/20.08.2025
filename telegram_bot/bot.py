@@ -429,14 +429,90 @@ async def show_task_details(message: Message):
 
 async def main():
     """Главная функция запуска бота"""
-    # Инициализируем базу данных
-    await db.init_db()
+    # Проверяем, не запущен ли уже бот
+    if check_bot_running():
+        logger.error("❌ Бот уже запущен! Для остановки существующего экземпляра найдите процесс и завершите его.")
+        logger.info("💡 Подсказка: используйте команды:")
+        logger.info("   ps aux | grep bot.py")
+        logger.info("   kill <PID>")
+        sys.exit(1)
     
-    # Запускаем поллинг
+    # Создаем файл блокировки
+    create_bot_lock()
+    
     try:
-        await dp.start_polling(bot)
+        logger.info("🚀 Запуск бота MoveSPB...")
+        
+        # Проверяем токен
+        if not os.getenv('BOT_TOKEN'):
+            logger.error("❌ BOT_TOKEN не найден в переменных окружения!")
+            sys.exit(1)
+        
+        # Инициализируем базу данных
+        logger.info("📊 Инициализация базы данных...")
+        await db.init_db()
+        
+        # Проверяем подключение к Telegram API
+        logger.info("🔗 Проверка подключения к Telegram API...")
+        try:
+            bot_info = await bot.get_me()
+            logger.info(f"✅ Бот подключен: @{bot_info.username} (ID: {bot_info.id})")
+        except Exception as e:
+            logger.error(f"❌ Ошибка подключения к Telegram API: {e}")
+            sys.exit(1)
+        
+        # Запускаем поллинг с обработкой ошибок
+        logger.info("🔄 Запуск polling...")
+        
+        async def polling_with_error_handling():
+            """Поллинг с обработкой ошибок и автоперезапуском"""
+            retry_count = 0
+            max_retries = 10
+            
+            while not shutdown_event.is_set() and retry_count < max_retries:
+                try:
+                    await dp.start_polling(bot, allowed_updates=['message', 'callback_query'])
+                    break  # Если поллинг завершился без ошибок
+                except Exception as e:
+                    retry_count += 1
+                    logger.error(f"❌ Ошибка polling (попытка {retry_count}/{max_retries}): {e}")
+                    
+                    if "Conflict: terminated by other getUpdates request" in str(e):
+                        logger.warning("⚠️ Обнаружен конфликт с другим экземпляром бота")
+                        logger.info("⏳ Ожидание 5 секунд перед повторной попыткой...")
+                        await asyncio.sleep(5)
+                    elif retry_count < max_retries:
+                        wait_time = min(2 ** retry_count, 30)  # Экспоненциальная задержка, максимум 30 секунд
+                        logger.info(f"⏳ Ожидание {wait_time} секунд перед повторной попыткой...")
+                        await asyncio.sleep(wait_time)
+                    else:
+                        logger.error("❌ Достигнуто максимальное количество попыток перезапуска")
+                        break
+            
+            if retry_count >= max_retries:
+                logger.error("❌ Не удалось запустить бота после нескольких попыток")
+        
+        # Запускаем поллинг
+        await polling_with_error_handling()
+        
+    except KeyboardInterrupt:
+        logger.info("⌨️ Получен Ctrl+C, завершение работы...")
+    except Exception as e:
+        logger.error(f"❌ Критическая ошибка: {e}")
     finally:
-        await bot.session.close()
+        logger.info("🔄 Очистка ресурсов...")
+        
+        # Закрываем сессию бота
+        try:
+            await bot.session.close()
+            logger.info("✅ Сессия бота закрыта")
+        except Exception as e:
+            logger.error(f"❌ Ошибка при закрытии сессии: {e}")
+        
+        # Удаляем файл блокировки
+        remove_bot_lock()
+        
+        logger.info("🏁 Бот остановлен")
 
 if __name__ == '__main__':
     asyncio.run(main())

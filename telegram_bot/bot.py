@@ -515,4 +515,16 @@ async def main():
         logger.info("🏁 Бот остановлен")
 
 if __name__ == '__main__':
-    asyncio.run(main())
+    try:
+        # Проверяем Python версию
+        if sys.version_info < (3, 8):
+            logger.error("❌ Требуется Python 3.8 или выше")
+            sys.exit(1)
+        
+        logger.info("🎯 Запуск MoveSPB Telegram Bot...")
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        logger.info("⌨️ Программа прервана пользователем")
+    except Exception as e:
+        logger.error(f"❌ Критическая ошибка при запуске: {e}")
+        sys.exit(1)

@@ -18,6 +18,60 @@ let userData = {
     username: tg?.initDataUnsafe?.user?.username || 'testuser'
 };
 
+// Тестовые данные для заданий
+const sampleTasks = [
+    {
+        id: 1,
+        title: "Переезд 1-комнатной квартиры",
+        description: "Нужна помощь с переездом из центра в спальный район. Мебель: диван, шкаф, стол, холодильник.",
+        price: 8000,
+        location: "СПб, Центральный → Приморский",
+        category: "Переезды",
+        metro: "admiralteyskaya",
+        date: "Сегодня"
+    },
+    {
+        id: 2,
+        title: "Грузчики на склад",
+        description: "Требуются грузчики для разгрузки фуры с товаром. Работа на 4-5 часов.",
+        price: 2500,
+        location: "СПб, Московский район",
+        category: "Грузчики",
+        metro: "gorny-institut",
+        date: "Завтра"
+    },
+    {
+        id: 3,
+        title: "Сборка мебели IKEA",
+        description: "Нужно собрать кухонный гарнитур и шкаф-купе. Все инструменты есть.",
+        price: 4000,
+        location: "СПб, Василеостровский",
+        category: "Сборка мебели",
+        metro: "admiralteyskaya",
+        date: "На выходных"
+    },
+    {
+        id: 4,
+        title: "Переезд офиса",
+        description: "Переезд небольшого офиса: столы, стулья, оргтехника. Аккуратность обязательна.",
+        price: 15000,
+        location: "СПб, Невский → Фрунзенский",
+        category: "Переезды",
+        metro: "chernaya-rechka",
+        date: "В будни"
+    },
+    {
+        id: 5,
+        title: "Погрузка стройматериалов",
+        description: "Погрузка кирпича и блоков в грузовик. Тяжелая физическая работа.",
+        price: 3000,
+        location: "СПб, Красносельский",
+        category: "Грузчики",
+        metro: "gorny-institut",
+        date: "Срочно"
+    }
+];
+
 // Инициализация при загрузке
 document.addEventListener('DOMContentLoaded', function() {
     // Если передан параметр task, показываем конкретное задание

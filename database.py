@@ -327,9 +327,11 @@ class Database:
             """, (user_id,))
             return await cursor.fetchall()
 
-    async def get_connection(self):
+    def get_connection(self):
         """Получить соединение с базой данных"""
         return aiosqlite.connect(self.db_path)
+
+    async def add_sample_tasks(self):
         """Добавить примерные задания"""
         sample_tasks = [
             {
